@@ -8,7 +8,7 @@ ladrillos para calizas, etc. Todo se dibuja con QPainter, así que sirve tanto
 para pantalla como para imágenes de alta resolución del informe.
 """
 
-import random
+from .stable_rng import StableRng
 
 from qgis.PyQt.QtCore import Qt, QPointF, QRectF
 from qgis.PyQt.QtGui import (
@@ -111,7 +111,7 @@ def draw_pattern(painter, area, texture, unit=1.0, alpha=150):
     pen.setWidthF(max(0.6, 0.7 * unit))
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
-    rng = random.Random(sum(ord(c) for c in key))  # estable entre ejecuciones
+    rng = StableRng(sum(ord(c) for c in key))  # estable entre ejecuciones
     u = unit
     x0, y0, x1, y1 = r.left(), r.top(), r.right(), r.bottom()
 

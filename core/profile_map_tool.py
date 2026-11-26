@@ -15,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QApplication,
 )
+from .log_utils import log_exception
 
 
 class ProfileMapTool(QgsMapTool):
@@ -158,7 +159,7 @@ class ProfileMapTool(QgsMapTool):
                 clipboard = QApplication.clipboard()
                 clipboard.setText(detailed_text)
             except Exception:
-                pass
+                log_exception("profile_map_tool.ProfileMapTool._show_error_dialog")
             print("=" * 60)
             print(f"DIAGNÓSTICO ({title}) - copiado al portapapeles:")
             print("=" * 60)
@@ -244,7 +245,7 @@ class ProfileMapTool(QgsMapTool):
                     self.profileComplete.emit(profile_data)
                 except Exception:
                     # No romper el flujo del tool por un fallo al emitir.
-                    pass
+                    log_exception("profile_map_tool.ProfileMapTool.finish_profile._emit_profile_complete")
 
             QTimer.singleShot(0, _emit_profile_complete)
 
@@ -259,7 +260,7 @@ class ProfileMapTool(QgsMapTool):
                 if profile_data and hasattr(profile_data, "diagnostic"):
                     diag_msg = profile_data.diagnostic.get_summary()
             except Exception:
-                pass
+                log_exception("profile_map_tool.ProfileMapTool.finish_profile")
 
             self._show_error_dialog(
                 "Error al generar perfil DEM",

@@ -3,6 +3,7 @@ import os
 from qgis.PyQt.QtWidgets import QAction, QDockWidget
 from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtGui import QIcon
+from .core.log_utils import log_exception
 
 
 class SoilTool:
@@ -188,7 +189,7 @@ class SoilTool:
                 try:
                     dock.setVisible(True)
                 except Exception:
-                    pass
+                    log_exception("edafo_interact.SoilTool.show_profile_panels")
 
         if self.map_tool and self.panel:
             self.map_tool.set_target_layer(self.panel.layer_combo.currentLayer())
@@ -275,7 +276,7 @@ class SoilTool:
                 main_window.addTabifiedDockWidget(dock_editor, dock_canvas)
             except Exception:
                 # Si falla, los docks quedan separados - es aceptable
-                pass
+                log_exception("edafo_interact.SoilTool._schedule_profile_dock_tabify.step1_tabify_canvas")
             QTimer.singleShot(0, step2_tabify_explorer)
 
         def step2_tabify_explorer():
@@ -283,14 +284,14 @@ class SoilTool:
                 # Tabificar el explorador DENTRO del canvas (canvas como base)
                 main_window.addTabifiedDockWidget(dock_canvas, dock_explorer)
             except Exception:
-                pass
+                log_exception("edafo_interact.SoilTool._schedule_profile_dock_tabify.step2_tabify_explorer")
             QTimer.singleShot(0, step3_raise_editor)
 
         def step3_raise_editor():
             try:
                 dock_editor.raise_()
             except Exception:
-                pass
+                log_exception("edafo_interact.SoilTool._schedule_profile_dock_tabify.step3_raise_editor")
 
         QTimer.singleShot(0, step1_tabify_canvas)
 

@@ -30,9 +30,10 @@ from qgis.utils import iface
 from qgis.gui import QgsMapLayerComboBox
 from qgis.core import QgsMapLayerProxyModel
 from .profile_canvas import EdafoCanvas
-from .horizon_dialog import HorizonDialog
+from .horizon_dialog import HorizonDialog, format_depth, preferred_depth_unit
 from ..core.horizon_manager import HorizonManager
 from ..core.report_generator import ReportGenerator
+from ..core.log_utils import log_exception
 
 
 class ExplorerListWidget(QListWidget):
@@ -61,7 +62,7 @@ class ExplorerListWidget(QListWidget):
             elif not is_visible:
                 self._last_visible = False
         except Exception:
-            pass
+            log_exception("profile_panel.ExplorerListWidget._update_if_needed")
 
     def _find_parent_panel(self):
         """Busca el ProfilePanel padre."""
@@ -92,7 +93,7 @@ class ExplorerDockEventFilter(QObject):
                         if self.panel.current_layer:
                             self.panel.load_explorer_features()
                     except Exception:
-                        pass
+                        log_exception("profile_panel.ExplorerDockEventFilter.eventFilter")
         elif event.type() == QEvent.Type.Hide:
             self.last_visible = False
 
@@ -111,11 +112,13 @@ class HorizonListItem(QListWidgetItem):
 
     def update_text(self):
         """Actualiza el texto del item."""
-        thickness = self.horizon.bottom - self.horizon.top
+        h = self.horizon
+        unit = preferred_depth_unit()
+        thickness = format_depth(h.bottom - h.top, unit)
+        top = format_depth(h.top, unit).rsplit(" ", 1)[0]
         self.setText(
-            f"{self.horizon.name} | {self.horizon.top:.1f} - {self.horizon.bottom:.1f} "
-            "cm "
-            f"({thickness:.1f} cm) | {self.horizon.texture}"
+            f"{h.name} | {top} - {format_depth(h.bottom, unit)} "
+            f"({thickness}) | {h.texture}"
         )
 
     def update_color(self):
@@ -195,7 +198,7 @@ class ProfilePanel(QWidget):
             # else: no llamar setFilters() para evitar DeprecationWarning
         except Exception:
             # Último recurso: sin filtros para no romper la UI.
-            pass
+            log_exception("profile_panel.ProfilePanel.setup_ui")
 
         self.layer_combo.layerChanged.connect(self.on_layer_combo_changed)
         layer_layout.addWidget(layer_label)
@@ -709,7 +712,7 @@ class ProfilePanel(QWidget):
                         main_window.tabifyDockWidget(self.dock_editor, dock)
         except Exception:
             # Captura defensiva: si Qt ya destruyó algún widget, no crashear
-            pass
+            log_exception("profile_panel.ProfilePanel._refresh_tabified_docks")
 
     def update_ui(self):
         """Actualiza toda la interfaz con los horizontes actuales."""
@@ -761,8 +764,8 @@ class ProfilePanel(QWidget):
             default_bottom = default_top + 30
 
         dialog = HorizonDialog(self)
-        dialog.top_spin.setValue(default_top)
-        dialog.bottom_spin.setValue(default_bottom)
+        # Los valores están en cm; el diálogo puede estar abierto en metros
+        dialog.set_depths_cm(default_top, default_bottom)
 
         if dialog.exec() == HorizonDialog.DialogCode.Accepted:
             new_horizon = dialog.get_horizon()
@@ -770,9 +773,8 @@ class ProfilePanel(QWidget):
             # Si auto-encadenar está activo, ajustamos el nuevo horizonte
             if self.auto_chain_check.isChecked() and self.horizons:
                 new_horizon.top = self.horizons[-1].bottom
-                new_horizon.bottom = new_horizon.top + (
-                    dialog.bottom_spin.value() - dialog.top_spin.value()
-                )
+                # Espesor en cm (no los valores en pantalla, que pueden estar en m)
+                new_horizon.bottom = new_horizon.top + dialog.thickness_cm()
 
             # Validar (opcional ahora que reencadenamos, pero bueno mantenerlo)
             is_valid, error_msg = HorizonManager.validate_horizons(

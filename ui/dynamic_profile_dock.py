@@ -60,6 +60,7 @@ except ImportError:  # matplotlib antiguo (QGIS 3 viejos)
 from ..core.dynamic_profile_engine import DynamicProfileEngine
 from ..core.profile_engine import ProfileGeometry
 from ..core.soil_symbology import pattern_key, render_column_image
+from ..core.log_utils import log_exception
 
 # Patrones de matplotlib equivalentes a la simbología del informe PDF
 HATCHES = {
@@ -698,7 +699,7 @@ class DynamicProfileDock(QDockWidget):
             s = self._dist_scale()
             self._update_view_extent(x0 * s, x1 * s)
         except Exception:
-            pass
+            log_exception("dynamic_profile_dock.DynamicProfileDock._on_plot_redraw")
 
     def on_unit_changed(self, index):
         self.plot_profile()

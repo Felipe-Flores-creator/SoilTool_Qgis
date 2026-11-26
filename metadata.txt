@@ -2,11 +2,20 @@
 name=SoilTool
 description=Interactive soil profile visualization tool for QGIS.
 about=Scientific tool for visualising and managing soil profiles directly in QGIS vector layers. It allows adding horizons with custom properties like texture, color, and boundaries. Uses NumPy and Matplotlib, which are bundled with QGIS on Windows and macOS (on Linux, install python3-numpy and python3-matplotlib if missing).
-version=1.1.0
+version=1.1.1
 qgisMinimumVersion=3.0
 qgisMaximumVersion=4.99
 supportsQt6=True
 changelog=
+    1.1.1
+    - Corregido: al añadir un horizonte en metros con auto-encadenar, el
+      espesor se guardaba como si fueran cm (2 m quedaban en 2 cm)
+    - El diálogo de horizonte recuerda la última unidad (cm o m) y la lista
+      de horizontes se muestra en esa unidad
+    - Seguridad: los errores no críticos se registran en el panel de mensajes
+      de QGIS (pestaña SoilTool) en lugar de ignorarse en silencio
+    - Los patrones de simbología usan un generador determinista propio
+      en lugar del módulo random
     1.1.0
     - Edición manual de la forma de los horizontes con lápiz en el Lienzo 2D
     - Vista previa del cursor como miniperfil rectangular con simbología

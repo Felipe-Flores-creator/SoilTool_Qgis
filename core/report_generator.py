@@ -56,6 +56,7 @@ from .soil_symbology import (
     render_column_image,
     render_swatch_image,
 )
+from .log_utils import log_exception
 
 MM = QgsUnitTypes.LayoutMillimeters
 PAGE_W, PAGE_H, MARGIN = 210.0, 297.0, 12.0
@@ -486,7 +487,7 @@ class ReportGenerator:
             sb.attemptMove(QgsLayoutPoint(x + 2, y + h - 10, MM), True, False, doc.page)
             sb.update()
         except Exception:
-            pass
+            log_exception("report_generator.ReportGenerator._map")
         return m
 
     @staticmethod

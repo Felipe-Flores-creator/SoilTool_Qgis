@@ -1,5 +1,5 @@
 import math
-import random
+from .stable_rng import StableRng
 
 from qgis.PyQt.QtCore import QPointF
 
@@ -138,7 +138,7 @@ class ProfileGeometry:
         # por decimales flotantes
         seed_src = y_coord if seed_coord is None else seed_coord
         seed_value = int(round(seed_src * 100)) if seed_src else 42
-        rng = random.Random(seed_value)
+        rng = StableRng(seed_value)
 
         # Inclinación: En una falla normal (\), el bloque colgado baja y el
         # plano se inclina hacia él.

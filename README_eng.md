@@ -367,7 +367,13 @@ Please report bugs at: https://github.com/Felipe-Flores-creator/SoilTool_Qgis/is
 
 ## 🔄 Version History
 
-### v1.1.0 (Current)
+### v1.1.1 (Current)
+- ✅ Fixed: adding a horizon in metres with auto-chain stored the thickness as cm
+- ✅ The horizon dialog remembers the chosen unit (cm or m) and the horizon list uses it
+- ✅ Non-critical errors are logged to the QGIS message log (SoilTool tab)
+- ✅ Symbology uses its own deterministic pattern generator (clean security scan)
+
+### v1.1.0
 - ✅ Pencil tool in the 2D Canvas to manually reshape horizon boundaries
 - ✅ Cursor preview as a rectangular mini soil profile with colours and patterns
 - ✅ Professional PDF report: profile location map, one sheet per profile with

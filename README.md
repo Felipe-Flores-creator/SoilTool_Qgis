@@ -365,7 +365,13 @@ Por favor reporta errores en: https://github.com/Felipe-Flores-creator/SoilTool_
 
 ## 🔄 Historial de Versiones
 
-### v1.1.0 (Actual)
+### v1.1.1 (Actual)
+- ✅ Corregido: al añadir un horizonte en metros con auto-encadenar, el espesor se guardaba en cm
+- ✅ El diálogo de horizonte recuerda la unidad elegida (cm o m) y la lista la usa
+- ✅ Los errores no críticos se registran en el panel de mensajes de QGIS (pestaña SoilTool)
+- ✅ Simbología con un generador de patrones determinista propio (análisis de seguridad sin avisos)
+
+### v1.1.0
 - ✅ Lápiz en el Lienzo 2D para editar a mano la forma de los límites entre horizontes
 - ✅ Vista previa del cursor como miniperfil rectangular con colores y patrones
 - ✅ Informe PDF profesional: mapa de ubicación de perfiles, ficha por perfil con

@@ -30,6 +30,7 @@ from qgis.PyQt.QtCore import Qt, QRectF, pyqtSignal
 
 from ..core.materials import get_material_names
 from ..core.horizon_manager import HorizonManager
+from ..core.log_utils import log_exception
 
 
 class DEMProfileCanvas(QWidget):
@@ -221,6 +222,7 @@ class DEMProfileCanvas(QWidget):
                     if h.bottom > max_horizon_depth:
                         max_horizon_depth = h.bottom
                 except Exception:
+                    log_exception("dem_profile_panel.DEMProfileCanvas._build_edit_tracks")
                     continue
 
         max_depth_m = max_horizon_depth / 100.0
@@ -315,6 +317,7 @@ class DEMProfileCanvas(QWidget):
                             h_bottom_elev = h.bottom
                             segment_points.append((pt_dist, h_top_elev, h_bottom_elev))
                     except Exception:
+                        log_exception("dem_profile_panel.DEMProfileCanvas._build_edit_tracks")
                         continue
 
                 if len(segment_points) < 2:
@@ -346,6 +349,7 @@ class DEMProfileCanvas(QWidget):
                 end_d = float(mseg.get("end_d"))
                 h = mseg.get("horizon")
             except Exception:
+                log_exception("dem_profile_panel.DEMProfileCanvas._build_edit_tracks")
                 continue
 
             if h is None:
@@ -357,6 +361,7 @@ class DEMProfileCanvas(QWidget):
                 top_depth_m = -float(h.top) / 100.0
                 bottom_depth_m = -float(h.bottom) / 100.0
             except Exception:
+                log_exception("dem_profile_panel.DEMProfileCanvas._build_edit_tracks")
                 continue
 
             segment_points = []
@@ -729,6 +734,7 @@ class DEMProfileCanvas(QWidget):
                     if thickness > 0 and thickness < min_horizon_thickness:
                         min_horizon_thickness = thickness
                 except Exception:
+                    log_exception("dem_profile_panel.DEMProfileCanvas._draw_profile")
                     continue
 
         max_depth_m = max_horizon_depth / 100.0
@@ -1004,6 +1010,7 @@ class DEMProfileCanvas(QWidget):
                                             (pt_dist, top_elev, bottom_elev)
                                         )
                             except Exception:
+                                log_exception("dem_profile_panel.DEMProfileCanvas._draw_profile")
                                 continue
 
                         # Asegurar los puntos exactos de fin con elevación real
@@ -1126,6 +1133,7 @@ class DEMProfileCanvas(QWidget):
                     end_d = float(mseg.get("end_d"))
                     h = mseg.get("horizon")
                 except Exception:
+                    log_exception("dem_profile_panel.DEMProfileCanvas._draw_profile")
                     continue
                 if h is None:
                     continue
@@ -1336,6 +1344,7 @@ class DEMProfileCanvas(QWidget):
                         + (ifeat.intersection_end / total_distance) * draw_width
                     )
                 except Exception:
+                    log_exception("dem_profile_panel.DEMProfileCanvas._draw_profile")
                     continue
 
                 painter.setPen(QPen(QColor(0, 100, 200, 60), 1, Qt.PenStyle.DashLine))
@@ -1385,6 +1394,7 @@ class DEMProfileCanvas(QWidget):
                             seen_names.add(h.name)
                             legend_items.append((h.name, h.color))
                     except Exception:
+                        log_exception("dem_profile_panel.DEMProfileCanvas._draw_profile")
                         continue
 
             if legend_items:

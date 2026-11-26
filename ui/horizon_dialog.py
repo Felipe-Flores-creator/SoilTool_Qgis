@@ -21,7 +21,7 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 from qgis.PyQt.QtGui import QColor
-from qgis.PyQt.QtCore import QTimer
+from qgis.PyQt.QtCore import QSettings, QTimer
 
 from ..core.profile_engine import HorizonData
 from ..core.materials import (
@@ -32,6 +32,28 @@ from ..core.materials import (
 
 # Profundidad máxima admitida: 10 km (en cm)
 MAX_DEPTH_CM = 1_000_000
+
+# Última unidad elegida por el usuario en el diálogo (se recuerda entre sesiones)
+_UNIT_SETTING = "SoilTool/depth_unit"
+
+
+def preferred_depth_unit():
+    """Unidad de profundidad preferida: "cm" o "m"."""
+    unit = QSettings().value(_UNIT_SETTING, "cm")
+    return unit if unit in ("cm", "m") else "cm"
+
+
+def set_preferred_depth_unit(unit):
+    if unit in ("cm", "m"):
+        QSettings().setValue(_UNIT_SETTING, unit)
+
+
+def format_depth(value_cm, unit=None):
+    """Texto de una profundidad guardada en cm, en la unidad pedida."""
+    unit = unit or preferred_depth_unit()
+    if unit == "m":
+        return f"{value_cm / 100.0:.3f}".rstrip("0").rstrip(".") + " m"
+    return f"{value_cm:.1f} cm"
 
 
 class HorizonDialog(QDialog):
@@ -51,6 +73,13 @@ class HorizonDialog(QDialog):
 
         if horizon:
             self.populate_from_horizon(horizon)
+
+        # Abrir en la última unidad usada (los valores ya están en cm).
+        # Horizontes/estratos de 10 m o más se muestran siempre en metros.
+        unit = preferred_depth_unit()
+        if horizon is not None and horizon.bottom >= 1000:
+            unit = "m"
+        self.unit_combo.setCurrentText(unit)
 
     def setup_ui(self):
         """Configura la interfaz de usuario del diálogo."""
@@ -245,8 +274,11 @@ class HorizonDialog(QDialog):
             self._syncing = False
             return
         for sp, v in zip(spins, values):
-            # Primero decimales y sufijo; luego el valor (si no, se redondea)
+            # Primero decimales, rango y sufijo; luego el valor (si no, se
+            # redondea o se recorta)
             sp.setDecimals(3 if to_m else 1)
+            sp.setRange(0, MAX_DEPTH_CM / 100.0 if to_m else MAX_DEPTH_CM)
+            sp.setSingleStep(0.1 if to_m else 1.0)
             sp.setSuffix(" m" if to_m else " cm")
             sp.setValue(v / 100.0 if to_m else v * 100.0)
         self._unit_is_meters = to_m
@@ -255,6 +287,21 @@ class HorizonDialog(QDialog):
     def _to_cm(self, value):
         """Valor de un campo de profundidad expresado en cm."""
         return round(value * 100.0, 4) if self._unit_is_meters else value
+
+    def _from_cm(self, value_cm):
+        """Valor en cm expresado en la unidad que muestra el diálogo."""
+        return value_cm / 100.0 if self._unit_is_meters else value_cm
+
+    def set_depths_cm(self, top_cm, bottom_cm):
+        """Fija tope y fondo (en cm) sea cual sea la unidad en pantalla."""
+        self.top_spin.setValue(self._from_cm(top_cm))
+        self.bottom_spin.setValue(self._from_cm(bottom_cm))
+
+    def thickness_cm(self):
+        """Espesor ingresado, en cm."""
+        return self._to_cm(self.bottom_spin.value()) - self._to_cm(
+            self.top_spin.value()
+        )
 
     def _sync_from_top(self, val):
         """Sincroniza el fondo basado en el tope y la altura."""
@@ -331,10 +378,6 @@ class HorizonDialog(QDialog):
         self.fault_displacement_spin.setValue(horizon.fault_displacement)
         self.inclination_spin.setValue(getattr(horizon, "inclination", 0))
 
-        # Horizontes/estratos de 10 m o más se muestran en metros
-        if horizon.bottom >= 1000:
-            self.unit_combo.setCurrentText("m")
-
     def get_horizon(self):
         """
         Obtiene los datos del horizonte desde el diálogo.
@@ -389,4 +432,5 @@ class HorizonDialog(QDialog):
         if not self.name_edit.text().strip():
             self.name_edit.setText(f"H {self._to_cm(self.top_spin.value()):g}")
 
+        set_preferred_depth_unit(self.unit_combo.currentText())
         super().accept()

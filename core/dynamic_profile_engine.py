@@ -27,6 +27,7 @@ from qgis.core import (
 )
 
 from .horizon_manager import HorizonManager
+from .log_utils import log_exception
 
 MAX_BLOCK_CELLS = 16_000_000  # por encima de esto se usa provider.sample()
 
@@ -221,6 +222,7 @@ class DynamicProfileEngine:
                 if geom and geom.intersects(pt_geom):
                     return feature
             except Exception:
+                log_exception("dynamic_profile_engine.DynamicProfileEngine.find_soil_feature_fast")
                 continue
 
         # Respaldo sin índice

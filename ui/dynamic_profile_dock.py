@@ -10,10 +10,14 @@ Panel de Perfil Topográfico con estratigrafía edafológica (Matplotlib).
   opcionalmente, gráfico de pendientes por clases.
 - Lectura bajo el cursor (distancia, cota, unidad y horizonte) sincronizada con
   un marcador en el mapa; el zoom del gráfico sombrea el tramo en el mapa.
+- Panel de análisis: pendientes clasificadas por tramo, rasante por vértices
+  con corte/terraplén y volúmenes; exportación a CSV e informe PDF.
 - Exportación a PNG / PDF / SVG a 300 ppp.
 """
 
 import math
+import os
+import tempfile
 
 import numpy as np
 from qgis.PyQt.QtCore import QSize, Qt, QTimer
@@ -32,6 +36,7 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QPushButton,
     QSizePolicy,
+    QSplitter,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -61,6 +66,8 @@ from ..core.dynamic_profile_engine import DynamicProfileEngine
 from ..core.profile_engine import ProfileGeometry
 from ..core.soil_symbology import pattern_key, render_column_image
 from ..core.log_utils import log_exception
+from ..core import earthworks as ew
+from .terrain_analysis_panel import TerrainAnalysisPanel
 
 # Patrones de matplotlib equivalentes a la simbología del informe PDF
 HATCHES = {
@@ -98,12 +105,7 @@ BOUNDARY_NAMES = {
     "diffuse": "Límite difuso",
 }
 
-SLOPE_CLASSES = [  # (hasta %, color, etiqueta)
-    (5, "#81c784", "0–5 %"),
-    (15, "#fff176", "5–15 %"),
-    (30, "#ffb74d", "15–30 %"),
-    (1e9, "#e57373", "> 30 %"),
-]
+SLOPE_CLASSES = ew.SLOPE_CLASSES  # (hasta %, color, etiqueta)
 
 C_TERRAIN = "#3e2723"
 C_SUBSTRATE = "#eceff1"
@@ -184,6 +186,8 @@ class DynamicProfileDock(QDockWidget):
         self._ax_slope = None
         self._cursor_artists = []
         self._soil_exag = 1.0
+        self._new_line = True
+        self._hl_span = None
 
         # Redibujar tras cambiar el tamaño del panel (columnas y márgenes en px)
         self._resize_timer = QTimer(self)
@@ -309,6 +313,17 @@ class DynamicProfileDock(QDockWidget):
             self.export_dialog,
         )
 
+        self.analysis_btn = QToolButton()
+        self.analysis_btn.setText("Análisis")
+        self.analysis_btn.setCheckable(True)
+        self.analysis_btn.setAutoRaise(True)
+        self.analysis_btn.setToolTip(
+            "Pendientes clasificadas por tramo, rasante con corte/terraplén y "
+            "volúmenes; exportación a CSV e informe PDF"
+        )
+        self.analysis_btn.toggled.connect(self._toggle_analysis)
+        bar.addWidget(self.analysis_btn)
+
         # --- Menú de opciones (no ocupa ancho en el panel) ---
         self.options_btn = QToolButton()
         ic = QgsApplication.getThemeIcon("/mActionOptions.svg")
@@ -413,11 +428,30 @@ class DynamicProfileDock(QDockWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         self.canvas.setMinimumSize(200, 110)
-        lay.addWidget(self.canvas, 1)
-        self.toolbar = NavigationToolbar(self.canvas, self.main_widget)
+        plot_w = QWidget()
+        plot_lay = QVBoxLayout(plot_w)
+        plot_lay.setContentsMargins(0, 0, 0, 0)
+        plot_lay.setSpacing(0)
+        plot_lay.addWidget(self.canvas, 1)
+        self.toolbar = NavigationToolbar(self.canvas, plot_w)
         self.toolbar.setIconSize(QSize(16, 16))
         self.toolbar.setMaximumHeight(28)
-        lay.addWidget(self.toolbar)
+        plot_lay.addWidget(self.toolbar)
+
+        self.analysis = TerrainAnalysisPanel()
+        self.analysis.changed.connect(self.plot_profile)
+        self.analysis.locate_requested.connect(self._locate_range)
+        self.analysis.export_csv_requested.connect(self.export_analysis_csv)
+        self.analysis.export_pdf_requested.connect(self.export_analysis_pdf)
+        self.analysis.setVisible(False)
+
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.addWidget(plot_w)
+        self.splitter.addWidget(self.analysis)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
+        self.splitter.setChildrenCollapsible(False)
+        lay.addWidget(self.splitter, 1)
         self.setWidget(self.main_widget)
 
         self.canvas.mpl_connect("motion_notify_event", self._on_plot_mouse_move)
@@ -577,6 +611,7 @@ class DynamicProfileDock(QDockWidget):
             return
         self.line_geometry = QgsGeometry.fromPolylineXY(dem_profile_data.polyline)
         self.map_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
+        self._new_line = True
         self.recalculate()
 
     def recalculate(self):
@@ -593,6 +628,12 @@ class DynamicProfileDock(QDockWidget):
             map_crs=self.map_crs,
         )
         self.total_m = self.points_data[-1]["distance"] if self.points_data else 0.0
+        if self.points_data:
+            d, z = self._arrays()
+            self.analysis.set_profile(d, z, new_line=self._new_line)
+        else:
+            self.analysis.clear()
+        self._new_line = False
         self.clear_spatial_markers()
         self._show_line_on_map()
         self.plot_profile()
@@ -601,6 +642,7 @@ class DynamicProfileDock(QDockWidget):
         self.points_data = []
         self.line_geometry = None
         self.total_m = 0.0
+        self.analysis.clear()
         self._clear_all_map_items()
         self.status_label.setText("Elige un DEM y pulsa «Trazar».")
         self._draw_placeholder()
@@ -808,12 +850,18 @@ class DynamicProfileDock(QDockWidget):
         self.figure.subplots_adjust(
             left=min(0.2, 58.0 / max(fig_w_avail, 1.0)),
             right=right,
-            top=1.0 - (24.0 if compact else 46.0) / fig_h_pt,
+            # 3.ª línea de estadísticas (volúmenes) si se muestra la rasante
+            top=1.0 - (24.0 if compact else (55.0 if self.analysis.show_grade else 46.0)) / fig_h_pt,
             bottom=30.0 / fig_h_pt,
         )
 
         base_y = zmin - max(relief * 0.12, max_depth_m * exag * 1.3, 1.0)
         top_y = zmax + max(relief * (0.22 if self.units_check.isChecked() else 0.08), 1)
+        earth = self.analysis.earth if self.analysis.show_grade else None
+        if earth is not None:
+            zr_all = earth["zr"]
+            base_y = min(base_y, float(np.nanmin(zr_all)) - max(relief * 0.05, 0.5))
+            top_y = max(top_y, float(np.nanmax(zr_all)) + max(relief * 0.08, 0.5))
 
         # Sustrato (bajo el terreno)
         ax.fill_between(
@@ -868,6 +916,31 @@ class DynamicProfileDock(QDockWidget):
 
         # Terreno
         ax.plot(x, z, color=C_TERRAIN, linewidth=1.6, zorder=4, label="Terreno (DEM)")
+
+        # Rasante de diseño con corte (terreno sobre la rasante) y terraplén
+        if earth is not None:
+            zr = earth["zr"]
+            ax.fill_between(
+                x, z, zr, where=valid & (z >= zr), interpolate=True,
+                color=ew.C_CUT, alpha=0.55, linewidth=0, zorder=4.2,
+            )
+            ax.fill_between(
+                x, z, zr, where=valid & (z < zr), interpolate=True,
+                color=ew.C_FILL, alpha=0.55, linewidth=0, zorder=4.2,
+            )
+            ax.plot(x, zr, color=ew.C_GRADE, linewidth=1.3, zorder=4.5)
+            vx = [v[0] / s for v in self.analysis.vertices]
+            vz = [v[1] for v in self.analysis.vertices]
+            ax.plot(
+                vx, vz, "D", ms=4.5, mfc="white", mec=ew.C_GRADE, mew=1.2, zorder=4.6
+            )
+            last_v = len(vx) - 1
+            for i, (xv, zv) in enumerate(zip(vx, vz)):
+                if 0 < i < last_v:
+                    ax.annotate(
+                        f"V{i}", (xv, zv), xytext=(0, 5), textcoords="offset points",
+                        ha="center", fontsize=6.5, color=ew.C_GRADE, zorder=4.7,
+                    )
 
         # Unidades de suelo: separadores y rótulos
         if self.units_check.isChecked():
@@ -939,6 +1012,13 @@ class DynamicProfileDock(QDockWidget):
             f"Pendiente media {stats['mean']:.1f} %   ·   máx. {stats['max']:.1f} %"
             f"   ·   Ascenso {stats['up']:,.0f} m / Descenso {stats['down']:,.0f} m"
         ).replace(",", " ")
+        if earth is not None:
+            info += (
+                f"\nCorte {earth['cut']:,.0f} m³   ·   Terraplén {earth['fill']:,.0f} m³"
+                f"   ·   Balance {earth['net']:+,.0f} m³   ·   plataforma "
+                f"{earth['width']:g} m, taludes {earth['cut_slope']:g}H:1V / "
+                f"{earth['fill_slope']:g}H:1V"
+            ).replace(",", " ")
         exag_txt = f"Profundidad del suelo exagerada ×{exag:g}"
         # Encabezado fijo arriba de la figura (título + estadísticas)
         fig = self.figure
@@ -1010,7 +1090,7 @@ class DynamicProfileDock(QDockWidget):
 
         # Pendiente
         if ax_s is not None:
-            self._plot_slope(ax_s, x, stats["slope"])
+            self._plot_slope(ax_s, x, stats["slope"], self.analysis.segments, s)
             ax_s.set_xlabel(f"Distancia ({unit})", fontsize=8)
             ax.tick_params(labelbottom=False)
         else:
@@ -1018,6 +1098,13 @@ class DynamicProfileDock(QDockWidget):
 
         # Leyenda (fuera del gráfico, a la derecha)
         handles = [Line2D([0], [0], color=C_TERRAIN, lw=1.6, label="Terreno (DEM)")]
+        if earth is not None:
+            handles += [
+                Line2D([0], [0], color=ew.C_GRADE, lw=1.3, marker="D", ms=4,
+                       mfc="white", label="Rasante de diseño"),
+                mpatches.Patch(color=ew.C_CUT, alpha=0.55, label="Corte"),
+                mpatches.Patch(color=ew.C_FILL, alpha=0.55, label="Terraplén"),
+            ]
         handles += list(legend_h.values())
         for bt in ("abrupt", "clear", "gradual", "diffuse"):
             if bt in bound_used:
@@ -1167,7 +1254,14 @@ class DynamicProfileDock(QDockWidget):
                 zorder=7,
             )
 
-    def _plot_slope(self, ax_s, x, slope):
+    def _plot_slope(self, ax_s, x, slope, segments=(), s=1.0):
+        # Tramos clasificados de fondo (una banda por tramo continuo)
+        for seg in segments:
+            ax_s.axvspan(
+                seg["start"] / s, seg["end"] / s, color=seg["color"], alpha=0.28,
+                linewidth=0, zorder=0,
+            )
+            ax_s.axvline(seg["start"] / s, color="#9e9e9e", linewidth=0.4, zorder=0.5)
         ax_s.fill_between(x, 0, slope, color="#bdbdbd", linewidth=0, step="mid")
         lo = 0
         for hi, color, label in SLOPE_CLASSES:
@@ -1207,15 +1301,8 @@ class DynamicProfileDock(QDockWidget):
     @staticmethod
     def _stats(d, z):
         valid = np.isfinite(z)
-        slope = np.full_like(z, np.nan)
-        if valid.sum() >= 3:
-            dv, zv = d[valid], z[valid]
-            # Suavizado leve (ventana ~3 muestras) para no amplificar ruido del DEM
-            k = 3
-            zs = np.convolve(zv, np.ones(k) / k, mode="same")
-            zs[0], zs[-1] = zv[0], zv[-1]
-            g = np.gradient(zs, dv) * 100.0
-            slope[valid] = g
+        # Suavizado leve (ventana ~3 muestras) para no amplificar ruido del DEM
+        _zs, slope = ew.smoothed_profile(d, z)
         dz = np.diff(z[valid]) if valid.sum() > 1 else np.array([0.0])
         abs_s = np.abs(slope[np.isfinite(slope)])
         return {
@@ -1251,6 +1338,16 @@ class DynamicProfileDock(QDockWidget):
             f"Distancia: {self._fmt_len(d[i])}",
             f"Cota: {zv:.1f} m" if math.isfinite(zv) else "Cota: sin dato",
         ]
+        seg = self.analysis.segment_at(d[i])
+        if seg is not None:
+            lines.append(
+                f"Tramo de pendiente: {seg['label']} (media {seg['mean_abs']:.1f} %)"
+            )
+        if self.analysis.show_grade and math.isfinite(zv):
+            zr = self.analysis.grade_at(d[i])
+            h = zv - zr
+            kind = "corte" if h >= 0 else "terraplén"
+            lines.append(f"Rasante: {zr:.2f} m · {kind} {abs(h):.2f} m")
         if p["fid"] is not None:
             lines.append(f"Unidad: {p['unit'] or 'FID ' + str(p['fid'])}")
             for h in p["horizons"]:
@@ -1311,6 +1408,143 @@ class DynamicProfileDock(QDockWidget):
         finally:
             self.figure.set_size_inches(*original, forward=False)
             self.plot_profile()
+
+    # ------------------------------------------------------------------
+    # Análisis: tramos, rasante y volúmenes
+    # ------------------------------------------------------------------
+    def _toggle_analysis(self, checked):
+        self.analysis.setVisible(checked)
+        if checked:
+            total = max(self.splitter.width(), 400)
+            self.splitter.setSizes([int(total * 0.58), int(total * 0.42)])
+        self._resize_timer.start()
+
+    def _locate_range(self, d0, d1):
+        """Resalta un tramo en el gráfico y en el mapa."""
+        if self._ax is None:
+            return
+        if self._hl_span is not None:
+            try:
+                self._hl_span.remove()
+            except (ValueError, AttributeError, NotImplementedError):
+                log_exception("dynamic_profile_dock._locate_range")
+        s = self._dist_scale()
+        self._hl_span = self._ax.axvspan(
+            d0 / s, d1 / s, color="#ff9800", alpha=0.18, linewidth=0, zorder=0.8
+        )
+        self._update_view_extent(d0, d1)
+        self.canvas.draw_idle()
+
+    def _analysis_ready(self):
+        if not self.points_data or not self.analysis.segments:
+            QMessageBox.information(
+                self, "Análisis del perfil", "Primero traza un perfil topográfico."
+            )
+            return False
+        return True
+
+    def _vertex_rows(self):
+        verts = self.analysis.vertices
+        grades = ew.vertex_grades(verts) + [None]
+        last = len(verts) - 1
+        return [
+            [
+                "A" if i == 0 else ("A'" if i == last else f"V{i}"),
+                ew.fmt_chainage(dv),
+                ew.fmt_num(dv),
+                ew.fmt_num(zv),
+                ew.fmt_num(g) if g is not None else "",
+            ]
+            for i, ((dv, zv), g) in enumerate(zip(verts, grades))
+        ]
+
+    def export_analysis_csv(self):
+        if not self._analysis_ready():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Exportar análisis del perfil (CSV)",
+            "perfil_topografico.csv",
+            "CSV separado por ; (*.csv)",
+        )
+        if not path:
+            return
+        base = path[:-4] if path.lower().endswith(".csv") else path
+        written = []
+        try:
+            header, rows = ew.segments_table(self.analysis.segments)
+            p1 = f"{base}_tramos_pendiente.csv"
+            ew.write_csv(p1, header, rows)
+            written.append(p1)
+            if self.analysis.earth is not None:
+                st_rows, _interval = self.analysis.station_rows(self.step_spin.value())
+                header, rows = ew.stations_table(st_rows)
+                p2 = f"{base}_movimiento_tierra.csv"
+                ew.write_csv(p2, header, rows)
+                written.append(p2)
+                p3 = f"{base}_rasante.csv"
+                ew.write_csv(
+                    p3,
+                    ["Vértice", "Progresiva", "Distancia (m)", "Cota (m)",
+                     "Pendiente al siguiente (%)"],
+                    self._vertex_rows(),
+                )
+                written.append(p3)
+        except OSError as e:
+            QMessageBox.critical(self, "Error al exportar", str(e))
+            return
+        QMessageBox.information(
+            self, "CSV exportado", "Archivos guardados:\n" + "\n".join(written)
+        )
+
+    def export_analysis_pdf(self):
+        if not self._analysis_ready():
+            return
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Informe del perfil topográfico", "informe_perfil_topografico.pdf",
+            "Documento PDF (*.pdf)",
+        )
+        if not path:
+            return
+        from qgis.PyQt.QtWidgets import QApplication
+
+        from ..core.topo_report import generate_topographic_report
+
+        fd, png = tempfile.mkstemp(prefix="soiltool_perfil_", suffix=".png")
+        os.close(fd)
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            ok, msg = self.export_figure(png, dpi=200, size_in=(11.0, 6.0))
+            if ok:
+                ok, msg = generate_topographic_report(path, self.report_data(png))
+        finally:
+            QApplication.restoreOverrideCursor()
+        if ok:
+            QMessageBox.information(self, "Informe PDF", msg)
+        else:
+            QMessageBox.critical(self, "Error", msg)
+
+    def report_data(self, figure_png):
+        """Datos del perfil y del análisis para el informe PDF."""
+        d, z = self._arrays()
+        st_rows, interval = self.analysis.station_rows(self.step_spin.value())
+        dem = self.dem_combo.currentLayer()
+        return {
+            "line_geometry": self.line_geometry,
+            "crs": self.map_crs,
+            "dem_name": dem.name() if dem else "—",
+            "figure_png": figure_png,
+            "length": self.total_m,
+            "zmin": float(np.nanmin(z)),
+            "zmax": float(np.nanmax(z)),
+            "stats": self._stats(d, z),
+            "segments": self.analysis.segments,
+            "min_length": self.analysis.params()["min_length"],
+            "earth": self.analysis.earth if self.analysis.show_grade else None,
+            "vertices": self.analysis.vertices,
+            "stations": st_rows,
+            "station_interval": interval,
+        }
 
     def closeEvent(self, event):
         """Al cerrar el dock, limpiar los marcadores del mapa."""

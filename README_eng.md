@@ -367,7 +367,13 @@ Please report bugs at: https://github.com/Felipe-Flores-creator/SoilTool_Qgis/is
 
 ## 🔄 Version History
 
-### v1.1.1 (Current)
+### v1.2.0 (Current)
+- ✅ Topographic profile → “Análisis”: slopes classified by segment (0–5, 5–15, 15–30, > 30 %)
+- ✅ Design grade line from vertices with cut/fill, volumes from a typical section
+  (platform + side slopes), stations and mass haul diagram
+- ✅ CSV export and PDF report of the topographic profile (road design and environmental baseline)
+
+### v1.1.1
 - ✅ Fixed: adding a horizon in metres with auto-chain stored the thickness as cm
 - ✅ The horizon dialog remembers the chosen unit (cm or m) and the horizon list uses it
 - ✅ Non-critical errors are logged to the QGIS message log (SoilTool tab)

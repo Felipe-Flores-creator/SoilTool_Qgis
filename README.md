@@ -365,7 +365,13 @@ Por favor reporta errores en: https://github.com/Felipe-Flores-creator/SoilTool_
 
 ## 🔄 Historial de Versiones
 
-### v1.1.1 (Actual)
+### v1.2.0 (Actual)
+- ✅ Perfil topográfico → «Análisis»: pendientes clasificadas por tramo (0–5, 5–15, 15–30, > 30 %)
+- ✅ Rasante de diseño por vértices con corte/terraplén, volúmenes por sección tipo
+  (plataforma + taludes), estaciones y diagrama de masas
+- ✅ Exportación a CSV e informe PDF del perfil topográfico (diseño vial y línea de base ambiental)
+
+### v1.1.1
 - ✅ Corregido: al añadir un horizonte en metros con auto-encadenar, el espesor se guardaba en cm
 - ✅ El diálogo de horizonte recuerda la unidad elegida (cm o m) y la lista la usa
 - ✅ Los errores no críticos se registran en el panel de mensajes de QGIS (pestaña SoilTool)

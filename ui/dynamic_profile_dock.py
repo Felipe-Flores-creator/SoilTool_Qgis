@@ -35,6 +35,7 @@ from qgis.PyQt.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollBar,
     QSizePolicy,
     QSplitter,
     QToolButton,
@@ -194,6 +195,32 @@ class DynamicProfileDock(QDockWidget):
         self._resize_timer.setSingleShot(True)
         self._resize_timer.setInterval(250)
         self._resize_timer.timeout.connect(self._replot_if_data)
+
+        # Vista previa en vivo del perfil que se edita (antes de guardar)
+        self._live = None  # (id de capa, fid, horizontes)
+        self._live_timer = QTimer(self)
+        self._live_timer.setSingleShot(True)
+        self._live_timer.setInterval(250)
+        self._live_timer.timeout.connect(self._apply_live_and_plot)
+
+        # Recalcular solo tras cambiar DEM, capa de suelos o paso
+        self._recalc_timer = QTimer(self)
+        self._recalc_timer.setSingleShot(True)
+        self._recalc_timer.setInterval(300)
+        self._recalc_timer.timeout.connect(self.recalculate)
+
+        # Zoom del gráfico: tramo visible (en metros) que se conserva al
+        # redibujar, y columnas del perfil re-escaladas a la vista actual
+        self._user_xlim_m = None
+        self._full_xlim = None
+        self._exporting = False
+        self._cols_ctx = None
+        self._cols_xlim = None
+        self._col_artists = []
+        self._cols_timer = QTimer(self)
+        self._cols_timer.setSingleShot(True)
+        self._cols_timer.setInterval(60)
+        self._cols_timer.timeout.connect(self._refresh_columns)
 
         self.setup_ui()
 
@@ -411,8 +438,12 @@ class DynamicProfileDock(QDockWidget):
         lay.addLayout(self._bar_box)
         self._narrow = False
 
-        for combo in (self.soil_exag_combo, self.ve_combo, self.unit_combo):
+        for combo in (self.soil_exag_combo, self.ve_combo):
             combo.currentIndexChanged.connect(self.plot_profile)
+        self.unit_combo.currentIndexChanged.connect(self.on_unit_changed)
+        self.dem_combo.layerChanged.connect(self._schedule_recalc)
+        self.soils_combo.layerChanged.connect(self._schedule_recalc)
+        self.step_spin.editingFinished.connect(self._schedule_recalc)
         for chk in (
             self.units_check,
             self.patterns_check,
@@ -433,6 +464,7 @@ class DynamicProfileDock(QDockWidget):
         plot_lay.setContentsMargins(0, 0, 0, 0)
         plot_lay.setSpacing(0)
         plot_lay.addWidget(self.canvas, 1)
+        plot_lay.addWidget(self._build_scroll_row())
         self.toolbar = NavigationToolbar(self.canvas, plot_w)
         self.toolbar.setIconSize(QSize(16, 16))
         self.toolbar.setMaximumHeight(28)
@@ -457,6 +489,7 @@ class DynamicProfileDock(QDockWidget):
         self.canvas.mpl_connect("motion_notify_event", self._on_plot_mouse_move)
         self.canvas.mpl_connect("axes_leave_event", self._on_plot_leave)
         self.canvas.mpl_connect("draw_event", self._on_plot_redraw)
+        self.canvas.mpl_connect("scroll_event", self._on_plot_scroll)
         self._update_buttons()
         self._draw_placeholder()
 
@@ -628,6 +661,9 @@ class DynamicProfileDock(QDockWidget):
             map_crs=self.map_crs,
         )
         self.total_m = self.points_data[-1]["distance"] if self.points_data else 0.0
+        self._apply_live()
+        if self._new_line:
+            self._user_xlim_m = None
         if self.points_data:
             d, z = self._arrays()
             self.analysis.set_profile(d, z, new_line=self._new_line)
@@ -642,6 +678,7 @@ class DynamicProfileDock(QDockWidget):
         self.points_data = []
         self.line_geometry = None
         self.total_m = 0.0
+        self._user_xlim_m = None
         self.analysis.clear()
         self._clear_all_map_items()
         self.status_label.setText("Elige un DEM y pulsa «Trazar».")
@@ -734,16 +771,184 @@ class DynamicProfileDock(QDockWidget):
         self.canvas.draw_idle()
 
     def _on_plot_redraw(self, event):
-        if not self.points_data or self._ax is None:
+        if not self.points_data or self._ax is None or self._exporting:
             return
         try:
             x0, x1 = self._ax.get_xlim()
             s = self._dist_scale()
             self._update_view_extent(x0 * s, x1 * s)
+            # Recordar el zoom (en metros) para conservarlo al redibujar
+            if self._full_xlim is not None and not self.ve_combo.currentData():
+                f0, f1 = self._full_xlim
+                tol = (f1 - f0) * 1e-6
+                if abs(x0 - f0) <= tol and abs(x1 - f1) <= tol:
+                    self._user_xlim_m = None
+                else:
+                    self._user_xlim_m = (x0 * s, x1 * s)
+            # Las columnas tienen ancho fijo en píxeles: re-dibujarlas si el
+            # tramo visible cambió (si no, se estiran al hacer zoom)
+            if self._cols_ctx is not None and self._cols_xlim != (x0, x1):
+                self._cols_timer.start()
+            self._sync_scroll()
         except Exception:
             log_exception("dynamic_profile_dock.DynamicProfileDock._on_plot_redraw")
 
-    def on_unit_changed(self, index):
+    # ------------------------------------------------------------------
+    # Recorrer el perfil con zoom (barra de desplazamiento y botones)
+    # ------------------------------------------------------------------
+    SCROLL_RES = 10000  # pasos de la barra a lo largo del perfil completo
+
+    def _build_scroll_row(self):
+        """Fila ◀ [barra] ▶ para recorrer el perfil cuando hay zoom."""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(2, 1, 2, 1)
+        lay.setSpacing(2)
+        self.scroll_left_btn = QToolButton()
+        self.scroll_left_btn.setText("◀")
+        self.scroll_left_btn.setAutoRepeat(True)
+        self.scroll_left_btn.setToolTip("Recorrer el perfil hacia A (inicio)")
+        self.scroll_left_btn.clicked.connect(lambda: self._step_view(-0.5))
+        self.scroll_right_btn = QToolButton()
+        self.scroll_right_btn.setText("▶")
+        self.scroll_right_btn.setAutoRepeat(True)
+        self.scroll_right_btn.setToolTip("Recorrer el perfil hacia A' (final)")
+        self.scroll_right_btn.clicked.connect(lambda: self._step_view(0.5))
+        self.view_scroll = QScrollBar(Qt.Orientation.Horizontal)
+        self.view_scroll.setToolTip(
+            "Recorre el perfil a lo largo de la línea cuando tienes zoom. "
+            "También puedes usar la rueda del mouse sobre el gráfico."
+        )
+        self.view_scroll.valueChanged.connect(self._on_scroll_value)
+        lay.addWidget(self.scroll_left_btn)
+        lay.addWidget(self.view_scroll, 1)
+        lay.addWidget(self.scroll_right_btn)
+        self._sync_scroll()
+        return row
+
+    def _view_state(self):
+        """(inicio y ancho del perfil completo, inicio y ancho visibles) o None."""
+        if self._ax is None or self._full_xlim is None:
+            return None
+        f0, f1 = (float(v) for v in self._full_xlim)
+        x0, x1 = (float(v) for v in self._ax.get_xlim())
+        full_w, view_w = f1 - f0, x1 - x0
+        if full_w <= 0 or view_w <= 0:
+            return None
+        return f0, full_w, x0, view_w
+
+    def _sync_scroll(self):
+        """Ajusta la barra al tramo visible (desactivada sin zoom)."""
+        if not hasattr(self, "view_scroll"):
+            return
+        st = self._view_state()
+        zoomed = bool(st is not None and st[3] < st[1] * 0.999)
+        for w in (self.view_scroll, self.scroll_left_btn, self.scroll_right_btn):
+            w.setEnabled(zoomed)
+        self.view_scroll.blockSignals(True)
+        try:
+            if not zoomed:
+                self.view_scroll.setRange(0, 0)
+                return
+            f0, full_w, x0, view_w = st
+            res = self.SCROLL_RES
+            page = max(1, int(round(view_w / full_w * res)))
+            self.view_scroll.setRange(0, max(0, res - page))
+            self.view_scroll.setPageStep(page)
+            self.view_scroll.setSingleStep(max(1, page // 10))
+            self.view_scroll.setValue(int(round((x0 - f0) / full_w * res)))
+        finally:
+            self.view_scroll.blockSignals(False)
+
+    def _move_view_to(self, x0):
+        """Desplaza el tramo visible (mismo ancho) para que empiece en x0."""
+        st = self._view_state()
+        if st is None:
+            return
+        f0, full_w, _cur, view_w = st
+        x0 = min(max(x0, f0), f0 + full_w - view_w)
+        self._ax.set_xlim(x0, x0 + view_w)
+        self.canvas.draw_idle()
+
+    def _on_scroll_value(self, value):
+        st = self._view_state()
+        if st is None:
+            return
+        f0, full_w, _x0, _w = st
+        self._move_view_to(f0 + value / self.SCROLL_RES * full_w)
+
+    def _step_view(self, fraction):
+        """Avanza (o retrocede) una fracción del ancho visible."""
+        st = self._view_state()
+        if st is None or st[3] >= st[1] * 0.999:
+            return
+        self._move_view_to(st[2] + fraction * st[3])
+
+    def _on_plot_scroll(self, event):
+        """Rueda del mouse: recorrer el perfil cuando hay zoom."""
+        step = getattr(event, "step", 0) or (1 if event.button == "up" else -1)
+        self._step_view(-0.15 * step)
+    def _refresh_columns(self):
+        """Vuelve a dibujar las columnas del perfil para el tramo visible."""
+        if self._cols_ctx is None or self._ax is None:
+            return
+        try:
+            for a in self._col_artists:
+                try:
+                    a.remove()
+                except (ValueError, AttributeError, NotImplementedError):
+                    pass
+            self._col_artists = []
+            self._draw_columns(*self._cols_ctx)
+            self.canvas.draw_idle()
+        except Exception:
+            log_exception("dynamic_profile_dock.DynamicProfileDock._refresh_columns")
+
+    # ------------------------------------------------------------------
+    # Actualización desde el Editor de perfil
+    # ------------------------------------------------------------------
+    def _schedule_recalc(self, *args):
+        if self.line_geometry is not None:
+            self._recalc_timer.start()
+
+    def set_live_profile(self, layer, fid, horizons):
+        """Horizontes que se están editando (aún sin guardar) de una entidad."""
+        if layer is None or fid is None:
+            self._live = None
+            return
+        self._live = (layer.id(), fid, list(horizons))
+        if self.points_data:
+            self._live_timer.start()
+
+    def _apply_live(self):
+        """Sustituye los horizontes de la entidad en edición en las muestras."""
+        if self._live is None or not self.points_data:
+            return False
+        soils = self.soils_combo.currentLayer()
+        lid, fid, hs = self._live
+        if soils is None or soils.id() != lid:
+            return False
+        changed = False
+        for p in self.points_data:
+            if p["fid"] == fid and p["horizons"] is not hs:
+                p["horizons"] = hs
+                changed = True
+        return changed
+
+    def _apply_live_and_plot(self):
+        if self._apply_live():
+            self.plot_profile()
+
+    def refresh_soils(self, layer=None):
+        """Tras guardar un perfil: releer los horizontes del disco."""
+        soils = self.soils_combo.currentLayer()
+        if self.line_geometry is None or soils is None:
+            return
+        if layer is not None and soils.id() != layer.id():
+            return
+        self._schedule_recalc()
+
+    def on_unit_changed(self, *args):
         self.plot_profile()
 
     # ------------------------------------------------------------------
@@ -778,6 +983,10 @@ class DynamicProfileDock(QDockWidget):
         self.figure.clear()
         self._cursor_artists = []
         self._ax = self._ax_slope = None
+        self._cols_ctx = None
+        self._cols_xlim = None
+        self._col_artists = []
+        self._hl_span = None
         self._update_buttons()
         if not self.points_data:
             self._draw_placeholder()
@@ -993,6 +1202,7 @@ class DynamicProfileDock(QDockWidget):
 
         ax.set_xlim(x[0], x[-1])
         ax.set_ylim(base_y, top_y)
+        self._full_xlim = (float(x[0]), float(x[-1]))
         ax.set_ylabel("Cota (m s.n.m.)", fontsize=8)
         ax.tick_params(labelsize=7.5)
         ax.grid(True, color="#e0e0e0", linewidth=0.6, zorder=0)
@@ -1072,7 +1282,23 @@ class DynamicProfileDock(QDockWidget):
                 ha="right",
                 va="top",
             )
+        # Historial de zoom nuevo para este dibujo («Inicio» = perfil completo)
+        try:
+            self.toolbar.update()
+            self.toolbar.push_current()
+        except Exception:
+            log_exception("dynamic_profile_dock.plot_profile.toolbar")
+        keep = self._user_xlim_m
+        if keep is not None and not self._exporting and not ve_fixed:
+            k0, k1 = keep[0] / s, keep[1] / s
+            if x[0] <= k0 < k1 <= x[-1] and (k1 - k0) < (x[-1] - x[0]):
+                ax.set_xlim(k0, k1)
+                try:
+                    self.toolbar.push_current()
+                except Exception:
+                    log_exception("dynamic_profile_dock.plot_profile.keep_view")
         if show_cols:
+            self._cols_ctx = (ax_c, ax, x, z, soil_runs)
             self._draw_columns(ax_c, ax, x, z, soil_runs)
         ax.text(
             0.995,
@@ -1186,7 +1412,11 @@ class DynamicProfileDock(QDockWidget):
         col_h_frac = 0.80
         col_h_px = strip_h_px * col_h_frac
         col_w_px = max(64.0, min(col_h_px * 0.62, 140.0))
-        x_range = (x[-1] - x[0]) or 1.0
+        # Ancho en datos según el tramo visible (zoom): así la columna
+        # mantiene su tamaño en pantalla en lugar de estirarse
+        v0, v1 = ax.get_xlim()
+        self._cols_xlim = (v0, v1)
+        x_range = (v1 - v0) or 1.0
         w_data = col_w_px / strip_w_px * x_range
         oversample = 2.0
         z_fill = np.where(np.isfinite(z), z, np.nanmin(z))
@@ -1194,6 +1424,8 @@ class DynamicProfileDock(QDockWidget):
         for a, b in soil_runs:
             hs = self.points_data[a]["horizons"]
             xc = (x[a] + x[b]) / 2.0
+            if xc < v0 or xc > v1:
+                continue  # cruce fuera del tramo visible
             if xc - w_data / 2 < last_right + w_data * 0.12:
                 continue  # no cabe sin solaparse con la anterior
             last_right = xc + w_data / 2
@@ -1209,7 +1441,7 @@ class DynamicProfileDock(QDockWidget):
                 ruler_width=oversample * 23,
                 font_px=oversample * 7.5,
             )
-            ax_c.imshow(
+            im = ax_c.imshow(
                 _qimage_to_rgba(img),
                 extent=(xc - w_data / 2, xc + w_data / 2, 0.0, col_h_frac),
                 aspect="auto",
@@ -1218,7 +1450,7 @@ class DynamicProfileDock(QDockWidget):
             )
             depth = max(h.bottom for h in hs)
             unit = self.points_data[a]["unit"] or f"FID {self.points_data[a]['fid']}"
-            ax_c.text(
+            txt = ax_c.text(
                 xc,
                 col_h_frac + 0.03,
                 f"{unit}  ·  {depth:g} cm",
@@ -1243,7 +1475,7 @@ class DynamicProfileDock(QDockWidget):
                 self.figure.add_artist(con)
             else:
                 ax_c.add_artist(con)
-            ax.plot(
+            (mark,) = ax.plot(
                 [xc],
                 [zc],
                 marker="v",
@@ -1253,6 +1485,9 @@ class DynamicProfileDock(QDockWidget):
                 mew=0.8,
                 zorder=7,
             )
+            self._col_artists += [im, txt, con, mark]
+        # imshow fija los límites a la imagen: volver al tramo visible
+        ax_c.set_xlim(v0, v1)
 
     def _plot_slope(self, ax_s, x, slope, segments=(), s=1.0):
         # Tramos clasificados de fondo (una banda por tramo continuo)
@@ -1396,6 +1631,7 @@ class DynamicProfileDock(QDockWidget):
         """Guarda el gráfico en alta resolución con el diseño completo
         (leyenda, columnas y pendiente), sea cual sea el tamaño del panel."""
         original = self.figure.get_size_inches().copy()
+        self._exporting = True
         try:
             self.figure.set_size_inches(*size_in, forward=False)
             self.plot_profile()
@@ -1406,6 +1642,7 @@ class DynamicProfileDock(QDockWidget):
         except Exception as e:
             return False, str(e)
         finally:
+            self._exporting = False
             self.figure.set_size_inches(*original, forward=False)
             self.plot_profile()
 

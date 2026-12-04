@@ -21,11 +21,17 @@ from qgis.PyQt.QtWidgets import (
     QMainWindow,
     QToolButton,
     QApplication,
+    QMenu,
 )
 import os
-from qgis.PyQt.QtGui import QColor, QIcon
+from qgis.PyQt.QtGui import QColor, QIcon, QKeySequence
 from qgis.PyQt.QtCore import Qt, pyqtSignal, QSize, QEvent, QObject, QTimer
 from qgis.utils import iface
+
+try:  # Qt6 (QGIS 4): QShortcut vive en QtGui
+    from qgis.PyQt.QtGui import QShortcut
+except ImportError:  # Qt5 (QGIS 3)
+    from qgis.PyQt.QtWidgets import QShortcut
 
 from qgis.gui import QgsMapLayerComboBox
 from qgis.core import QgsMapLayerProxyModel
@@ -138,12 +144,19 @@ class ProfilePanel(QWidget):
     horizonsChanged = pyqtSignal(list)
     # Señal para solicitar activación del seleccionador en mapa
     requestMapToolActivation = pyqtSignal()
+    # Señal emitida tras guardar un perfil en disco (argumento: la capa)
+    profileSaved = pyqtSignal(object)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.current_feature = None
         self.current_layer = None
         self.horizons = []
+        # Estado de edición: cambios sin guardar, carga en curso (no marca
+        # cambios) y "guardar en la próxima entidad que se elija en el mapa"
+        self._dirty = False
+        self._loading = False
+        self._save_on_pick = False
 
         # Referencias a los docks (se asignarán desde edafo_interact.py)
         self.dock_editor = None
@@ -155,6 +168,9 @@ class ProfilePanel(QWidget):
         self.plugin_instance = None
 
         self.setup_ui()
+        # El combo elige una capa al crearse (antes de conectar su señal)
+        self.current_layer = self.layer_combo.currentLayer()
+        self.update_ui()
 
     def setup_ui(self):
         """Configura la interfaz de usuario dividida en componentes separados."""
@@ -205,19 +221,8 @@ class ProfilePanel(QWidget):
         layer_layout.addWidget(self.layer_combo)
         editor_layout.addLayout(layer_layout)
 
-        # Info de entidad
-        self.feature_info_label = QLabel("Ninguna entidad seleccionada")
-        self.feature_info_label.setStyleSheet(
-            "color: #2c3e50; font-weight: bold; margin: 5px 0;"
-        )
-        editor_layout.addWidget(self.feature_info_label)
-
-        # Botón para activar el seleccionador en mapa (solo ícono)
-        select_map_layout = QHBoxLayout()
-
-        # Usa el ícono existente (no se crea un nuevo archivo) para mantener
-        # la funcionalidad
-        # del botón sin modificar la lógica del tool.
+        # Selección en el mapa + aviso de estado (qué entidad y si hay cambios)
+        select_row = QHBoxLayout()
         crosshair_path = os.path.join(
             os.path.dirname(os.path.dirname(__file__)), "resources", "crosshair.svg"
         )
@@ -225,8 +230,8 @@ class ProfilePanel(QWidget):
         self.select_map_button.setIcon(QIcon(crosshair_path))
         self.select_map_button.setIconSize(QSize(16, 16))
         self.select_map_button.setToolTip(
-            "Seleccionar Entidad en Mapa\nHaga click para activar el seleccionador y "
-            "luego click en la entidad del mapa"
+            "Seleccionar entidad en el mapa\nActiva el seleccionador y luego haz "
+            "clic en la entidad del mapa"
         )
         self.select_map_button.setFixedSize(30, 30)
         self.select_map_button.setStyleSheet("""
@@ -246,9 +251,13 @@ class ProfilePanel(QWidget):
         """)
         self.select_map_button.setCheckable(True)
         self.select_map_button.clicked.connect(self.on_select_map_clicked)
-        select_map_layout.addWidget(self.select_map_button)
-        select_map_layout.addStretch()
-        editor_layout.addLayout(select_map_layout)
+        select_row.addWidget(self.select_map_button, 0, Qt.AlignmentFlag.AlignTop)
+
+        self.status_banner = QLabel()
+        self.status_banner.setWordWrap(True)
+        self.status_banner.setMinimumHeight(30)
+        select_row.addWidget(self.status_banner, 1)
+        editor_layout.addLayout(select_row)
 
         # Configuración del Perfil (ID y Descripción)
         profile_config_layout = QVBoxLayout()
@@ -258,6 +267,7 @@ class ProfilePanel(QWidget):
         id_layout.addWidget(QLabel("ID del Perfil:"))
         self.profile_id_edit = QLineEdit()
         self.profile_id_edit.setPlaceholderText("Ej: Calicata-01")
+        self.profile_id_edit.textEdited.connect(self._on_text_edited)
         id_layout.addWidget(self.profile_id_edit)
         profile_config_layout.addLayout(id_layout)
 
@@ -267,6 +277,7 @@ class ProfilePanel(QWidget):
             "Notas sobre la calicata, clasificación, fecha, autor, etc."
         )
         self.profile_desc_edit.setMaximumHeight(60)
+        self.profile_desc_edit.textChanged.connect(self._on_text_edited)
         profile_config_layout.addWidget(self.profile_desc_edit)
 
         editor_layout.addLayout(profile_config_layout)
@@ -282,9 +293,11 @@ class ProfilePanel(QWidget):
         reorder_btn_layout = QVBoxLayout()
         self.up_button = QPushButton("↑")
         self.up_button.setFixedSize(30, 28)
+        self.up_button.setToolTip("Subir el horizonte seleccionado")
         self.up_button.clicked.connect(self.move_selected_up)
         self.down_button = QPushButton("↓")
         self.down_button.setFixedSize(30, 28)
+        self.down_button.setToolTip("Bajar el horizonte seleccionado")
         self.down_button.clicked.connect(self.move_selected_down)
         reorder_btn_layout.addWidget(self.up_button)
         reorder_btn_layout.addWidget(self.down_button)
@@ -292,30 +305,21 @@ class ProfilePanel(QWidget):
         list_reorder_layout.addLayout(reorder_btn_layout)
         editor_layout.addLayout(list_reorder_layout)
 
-        # Acciones de plantilla
-        template_layout = QHBoxLayout()
-        self.save_template_button = QPushButton("Guardar como Plantilla")
-        self.save_template_button.setFixedHeight(31)
-        self.save_template_button.clicked.connect(self.save_layer_template)
-        self.apply_template_button = QPushButton("Aplicar")
-        self.apply_template_button.setFixedHeight(31)
-        self.apply_template_button.clicked.connect(self.apply_layer_template)
-        template_layout.addWidget(self.save_template_button)
-        template_layout.addWidget(self.apply_template_button)
-        editor_layout.addLayout(template_layout)
-
         horiz_actions_layout = QHBoxLayout()
-        self.add_button = QPushButton("Añadir")
+        self.add_button = QPushButton("＋ Añadir")
         self.add_button.setFixedHeight(31)
+        self.add_button.setToolTip("Añade un horizonte debajo del último")
         self.add_button.clicked.connect(self.add_horizon)
         self.edit_button = QPushButton("Editar")
         self.edit_button.setFixedHeight(31)
+        self.edit_button.setToolTip("Edita el horizonte seleccionado (o doble clic)")
         self.edit_button.clicked.connect(self.edit_selected_horizon)
         self.delete_button = QPushButton("Eliminar")
         self.delete_button.setFixedHeight(31)
         self.delete_button.clicked.connect(self.delete_selected_horizon)
         self.clear_button = QPushButton("Limpiar")
         self.clear_button.setFixedHeight(31)
+        self.clear_button.setToolTip("Quita todos los horizontes del perfil")
         self.clear_button.clicked.connect(self.clear_all_horizons)
 
         horiz_actions_layout.addWidget(self.add_button)
@@ -328,52 +332,88 @@ class ProfilePanel(QWidget):
         self.depth_label.setStyleSheet("color: gray; font-style: italic;")
         editor_layout.addWidget(self.depth_label)
 
-        # Botón de Guardado Explícito (Prioridad según requerimiento)
-        self.save_profile_button = QPushButton("Guardar Perfil")
-        self.save_profile_button.setFixedHeight(31)
+        # Un único par de acciones: Guardar cambios / Descartar cambios
+        save_row = QHBoxLayout()
+        self.save_profile_button = QPushButton("💾 Guardar cambios")
+        self.save_profile_button.setFixedHeight(34)
+        self.save_profile_button.setToolTip(
+            "Guarda el perfil (horizontes, ID y descripción) en la entidad (Ctrl+S)"
+        )
         self.save_profile_button.setStyleSheet("""
             QPushButton {
                 background-color: #27ae60;
                 color: white;
-                font-size: 10px;
                 font-weight: bold;
                 padding: 2px 10px;
                 border-radius: 4px;
-                margin: 4px 0;
             }
             QPushButton:hover {
                 background-color: #2ecc71;
             }
             QPushButton:disabled {
-                background-color: #95a5a6;
+                background-color: #bdc3c7;
+                color: #f4f6f6;
             }
         """)
         self.save_profile_button.clicked.connect(self.save_current_profile)
-        editor_layout.addWidget(self.save_profile_button)
 
-        # Acciones de Exportación
+        self.discard_button = QPushButton("↶ Descartar")
+        self.discard_button.setFixedHeight(34)
+        self.discard_button.setToolTip(
+            "Deshace todos los cambios y vuelve a la última versión guardada"
+        )
+        self.discard_button.clicked.connect(self.discard_changes)
+        save_row.addWidget(self.save_profile_button, 3)
+        save_row.addWidget(self.discard_button, 2)
+        editor_layout.addLayout(save_row)
+
+        shortcut = QShortcut(QKeySequence(QKeySequence.StandardKey.Save), self)
+        shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        shortcut.activated.connect(self.save_current_profile)
+
+        # Acciones secundarias: exportación y plantilla de capa
         export_layout = QHBoxLayout()
-        self.export_img_button = QPushButton("Exportar")
+        self.export_img_button = QPushButton("Exportar PNG")
         self.export_img_button.setFixedHeight(31)
-        self.export_img_button.setToolTip("Exporta el perfil actual como PNG")
+        self.export_img_button.setToolTip("Exporta el perfil actual como imagen PNG")
         self.export_img_button.clicked.connect(self.export_profile_image)
 
-        self.pdf_report_button = QPushButton("PDF")
+        self.pdf_report_button = QPushButton("Informe PDF")
         self.pdf_report_button.setFixedHeight(31)
         self.pdf_report_button.setToolTip(
-            "Genera un informe PDF nativo de toda la capa"
+            "Genera un informe PDF con todos los perfiles de la capa"
         )
         self.pdf_report_button.clicked.connect(self.generate_layer_pdf_report)
 
+        self.template_button = QToolButton()
+        self.template_button.setText("Plantilla ▾")
+        self.template_button.setFixedHeight(31)
+        self.template_button.setPopupMode(
+            QToolButton.ToolButtonPopupMode.InstantPopup
+        )
+        self.template_button.setToolTip(
+            "Reutiliza la misma secuencia de horizontes en varias entidades"
+        )
+        template_menu = QMenu(self.template_button)
+        self.save_template_action = template_menu.addAction(
+            "Guardar estos horizontes como plantilla de la capa"
+        )
+        self.save_template_action.triggered.connect(self.save_layer_template)
+        self.apply_template_action = template_menu.addAction(
+            "Cargar la plantilla de la capa en este perfil"
+        )
+        self.apply_template_action.triggered.connect(self.apply_layer_template)
+        self.template_button.setMenu(template_menu)
+
         export_layout.addWidget(self.export_img_button)
         export_layout.addWidget(self.pdf_report_button)
+        export_layout.addWidget(self.template_button)
         editor_layout.addLayout(export_layout)
 
-        # Control de visualización de falla
+        # Opciones de dibujo y edición
         self.show_fault_check = QCheckBox("Visualizar Plano de Falla (Rojo)")
         self.show_fault_check.toggled.connect(self.on_show_fault_toggled)
 
-        # Opción de auto-encadenar
         self.auto_chain_check = QCheckBox("Auto-encadenar profundidades")
         self.auto_chain_check.setChecked(True)
         self.auto_chain_check.setToolTip(
@@ -381,24 +421,17 @@ class ProfilePanel(QWidget):
             "solapamientos."
         )
 
-        # Control de visualización de paneles adicionales
-        self.show_canvas_check = QCheckBox("Mostrar Lienzo 2D")
-        self.show_canvas_check.setChecked(True)
-        self.show_canvas_check.toggled.connect(self.on_show_canvas_toggled)
-
-        self.show_explorer_check = QCheckBox("Mostrar Explorador")
-        self.show_explorer_check.setChecked(True)
-        self.show_explorer_check.toggled.connect(self.on_show_explorer_toggled)
-
-        self.show_dem_profile_check = QCheckBox("Mostrar Perfil Topográfico")
-        self.show_dem_profile_check.setChecked(True)
-        self.show_dem_profile_check.toggled.connect(self.on_show_dem_profile_toggled)
-
         editor_layout.addWidget(self.show_fault_check)
         editor_layout.addWidget(self.auto_chain_check)
-        editor_layout.addWidget(self.show_canvas_check)
-        editor_layout.addWidget(self.show_explorer_check)
-        editor_layout.addWidget(self.show_dem_profile_check)
+
+        hint = QLabel(
+            "Paneles (Lienzo 2D, Explorador, Perfil topográfico): íconos de la "
+            "barra de herramientas SoilTool."
+        )
+        hint.setWordWrap(True)
+        hint.setStyleSheet("color: #8d6e63; font-size: 10px;")
+        editor_layout.addWidget(hint)
+        editor_layout.addStretch()
 
         self.scroll_area.setWidget(scroll_content)
 
@@ -574,15 +607,15 @@ class ProfilePanel(QWidget):
             self.shape_edit_button.setChecked(False)
 
     def _set_unsaved(self, unsaved):
-        if not hasattr(self, "save_profile_button"):
-            return
-        self.save_profile_button.setText(
-            "Guardar Perfil  •  cambios sin guardar" if unsaved else "Guardar Perfil"
-        )
+        """Marca (o limpia) los cambios sin guardar y actualiza botones y aviso."""
+        self._dirty = bool(unsaved)
+        if not unsaved:
+            self._save_on_pick = False
+        self._refresh_save_state()
 
     def set_feature(self, feature, layer):
         """
-        Establece el feature actual y carga sus horizontes.
+        Establece el feature actual y carga sus horizontes desde el disco.
 
         Args:
             feature: QgsFeature de QGIS
@@ -601,89 +634,251 @@ class ProfilePanel(QWidget):
             self.layer_combo.setLayer(layer)
             self.layer_combo.blockSignals(False)
 
-        # Actualizar info de entidad
-        if feature and feature.isValid():
-            # Re-cargar el feature FRESCO desde la capa por su FID para garantizar
-            # que los atributos reflejan lo guardado en disco (no la copia
-            # en memoria del evento)
-            fresh_feature = layer.getFeature(feature.id())
-            if fresh_feature.isValid():
-                self.current_feature = fresh_feature
+        self._loading = True
+        try:
+            if feature and feature.isValid():
+                # Re-cargar el feature FRESCO desde la capa para que los atributos
+                # reflejen lo guardado (no la copia en memoria del evento)
+                fresh_feature = layer.getFeature(feature.id())
+                self.current_feature = (
+                    fresh_feature if fresh_feature.isValid() else feature
+                )
+                profile_id, description, self.horizons = HorizonManager.get_profile_data(
+                    self.current_feature, layer
+                )
+                self.profile_id_edit.setText(str(profile_id) if profile_id != -1 else "")
+                self.profile_desc_edit.setPlainText(description)
             else:
-                self.current_feature = feature  # fallback al original si falla
+                self.current_feature = None
+                self.horizons = []
+                self.profile_id_edit.setText("")
+                self.profile_desc_edit.setPlainText("")
+        finally:
+            self._loading = False
 
-            self.feature_info_label.setText(
-                f"Entidad seleccionada ID: {self.current_feature.id()}"
-            )
-            # Cargar horizontes vinculados a esta entidad específica
-            profile_id, description, self.horizons = HorizonManager.get_profile_data(
-                self.current_feature, layer
-            )
-            self.profile_id_edit.setText(str(profile_id) if profile_id != -1 else "")
-            self.profile_desc_edit.setPlainText(description)
-            self._set_unsaved(False)
-        else:
-            self.feature_info_label.setText("Ninguna entidad seleccionada")
-            self.horizons = []
-            self.profile_id_edit.setText("")
-            self.profile_desc_edit.setPlainText("")
-
+        self._set_unsaved(False)
         self.update_ui()
+        self.horizonsChanged.emit(self.horizons)
+
+    def _on_text_edited(self, *args):
+        """ID o descripción editados por el usuario (no al cargar un perfil)."""
+        if not self._loading and not self._dirty:
+            self._set_unsaved(True)
+
+    def _changed(self):
+        """Tras cualquier cambio en los horizontes: refrescar todo y avisar."""
+        self._dirty = True
+        self.update_ui()
+        self.horizonsChanged.emit(self.horizons)
+
+    def _refresh_save_state(self):
+        """Botones Guardar / Descartar y aviso de estado según la situación."""
+        if not hasattr(self, "save_profile_button"):
+            return
+        has_feature = self.current_feature is not None
+        fid = self.current_feature.id() if has_feature else None
+        dirty = self._dirty
+
+        self.save_profile_button.setEnabled(dirty or self._save_on_pick)
+        self.discard_button.setEnabled(dirty or self._save_on_pick)
+        if dirty and not has_feature:
+            self.save_profile_button.setText("💾 Guardar en una entidad…")
+        else:
+            self.save_profile_button.setText("💾 Guardar cambios")
+
+        # (texto, fondo, borde, color de texto)
+        info = ("#ecf0f1", "#bdc3c7", "#2c3e50")
+        warn = ("#fff3cd", "#f0ad4e", "#7a4f01")
+        ok = ("#e8f8f0", "#27ae60", "#1e6b40")
+        action = ("#e3f2fd", "#1e88e5", "#0d47a1")
+        if self._save_on_pick:
+            text, style = (
+                "👆 Haz clic en el mapa sobre la entidad donde guardar este perfil.",
+                action,
+            )
+        elif self.current_layer is None:
+            text, style = "Elige una capa de puntos o polígonos.", info
+        elif not has_feature and dirty:
+            text, style = (
+                "● Borrador sin entidad. Pulsa «Guardar» y elige la entidad en el mapa.",
+                warn,
+            )
+        elif not has_feature:
+            text, style = (
+                "Selecciona una entidad en el mapa (botón azul) o en el Explorador.",
+                info,
+            )
+        elif dirty:
+            text, style = f"● Entidad {fid}: cambios sin guardar.", warn
+        elif self.horizons:
+            text, style = f"✓ Entidad {fid}: perfil guardado.", ok
+        else:
+            text, style = (
+                f"Entidad {fid} sin perfil. Pulsa «＋ Añadir» para crear el primer "
+                "horizonte.",
+                info,
+            )
+        bg, border, fg = style
+        self.status_banner.setText(text)
+        self.status_banner.setStyleSheet(
+            f"QLabel {{ background: {bg}; border: 1px solid {border}; color: {fg};"
+            " border-radius: 4px; padding: 4px 6px; font-weight: bold; }"
+        )
+
+    def _notify(self, text, success=True):
+        """Aviso breve en la barra de mensajes de QGIS (no bloquea)."""
+        try:
+            bar = iface.messageBar() if iface else None
+            if bar is None:
+                return
+            if success:
+                bar.pushSuccess("SoilTool", text)
+            else:
+                bar.pushWarning("SoilTool", text)
+        except Exception:
+            log_exception("profile_panel.ProfilePanel._notify")
+
+    def _resolve_unsaved(self, feature=None, layer=None):
+        """Pregunta qué hacer con los cambios sin guardar.
+
+        Devuelve True si se puede continuar (cambios guardados o descartados) y
+        False si el usuario canceló o si el caso ya quedó resuelto aquí.
+        """
+        if not self._dirty:
+            return True
+        box = QMessageBox(self)
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setWindowTitle("Cambios sin guardar")
+        save_btn = None
+        if self.current_feature is None:
+            if feature is not None:
+                box.setText("Tienes un perfil sin guardar que aún no pertenece a ninguna entidad.")
+                box.setInformativeText("¿Quieres guardarlo en la entidad que acabas de elegir?")
+                save_btn = box.addButton(
+                    "Guardar en esta entidad", QMessageBox.ButtonRole.AcceptRole
+                )
+            else:
+                box.setText("Tienes un perfil sin guardar.")
+                box.setInformativeText("Si continúas, se perderá.")
+        else:
+            box.setText(
+                f"El perfil de la entidad {self.current_feature.id()} tiene cambios "
+                "sin guardar."
+            )
+            box.setInformativeText("¿Quieres guardarlos antes de continuar?")
+            save_btn = box.addButton("Guardar", QMessageBox.ButtonRole.AcceptRole)
+        discard_btn = box.addButton(
+            "Descartar cambios", QMessageBox.ButtonRole.DestructiveRole
+        )
+        cancel_btn = box.addButton("Cancelar", QMessageBox.ButtonRole.RejectRole)
+        box.setDefaultButton(save_btn or cancel_btn)
+        box.exec()
+        clicked = box.clickedButton()
+        if save_btn is not None and clicked is save_btn:
+            if self.current_feature is None:
+                self._assign_draft_and_save(feature, layer)
+                return False
+            return self.save_current_profile()
+        if clicked is discard_btn:
+            self._set_unsaved(False)
+            return True
+        return False
+
+    def request_feature(self, feature, layer):
+        """Entidad elegida en el mapa o en el Explorador.
+
+        Protege los cambios sin guardar y, si se pulsó «Guardar» sin entidad,
+        guarda el borrador en la entidad elegida.
+        """
+        if feature is None or layer is None:
+            return
+        if self._save_on_pick:
+            self._assign_draft_and_save(feature, layer)
+            return
+        same = (
+            self.current_feature is not None
+            and self.current_layer is layer
+            and self.current_feature.id() == feature.id()
+        )
+        if same and self._dirty:
+            return  # misma entidad: conservar lo que se está editando
+        if not same and not self._resolve_unsaved(feature, layer):
+            return
+        self.set_feature(feature, layer)
+
+    def _assign_draft_and_save(self, feature, layer):
+        """Guarda el perfil en edición (sin entidad) en la entidad elegida."""
+        self._save_on_pick = False
+        feature.setFields(layer.fields())
+        fresh = layer.getFeature(feature.id())
+        target = fresh if fresh.isValid() else feature
+        _, _, existing = HorizonManager.get_profile_data(target, layer)
+        if existing:
+            reply = QMessageBox.question(
+                self,
+                "Reemplazar perfil",
+                f"La entidad {target.id()} ya tiene un perfil con {len(existing)} "
+                "horizonte(s).\n¿Quieres reemplazarlo por el que estás editando?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                self._refresh_save_state()
+                return
+        self.current_layer = layer
+        self.current_feature = target
+        if self.layer_combo.currentLayer() != layer:
+            self.layer_combo.blockSignals(True)
+            self.layer_combo.setLayer(layer)
+            self.layer_combo.blockSignals(False)
+        self.save_current_profile()
+
+    def discard_changes(self):
+        """Vuelve a la última versión guardada (o vacía el borrador)."""
+        if self._save_on_pick and not self._dirty:
+            self._set_unsaved(False)
+            return
+        if not self._dirty:
+            return
+        reply = QMessageBox.question(
+            self,
+            "Descartar cambios",
+            "¿Descartar todos los cambios y volver a la última versión guardada?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        )
+        if reply != QMessageBox.StandardButton.Yes:
+            return
+        if self.current_feature is not None and self.current_layer is not None:
+            self.set_feature(self.current_feature, self.current_layer)
+        else:
+            self._loading = True
+            try:
+                self.horizons = []
+                self.profile_id_edit.setText("")
+                self.profile_desc_edit.setPlainText("")
+            finally:
+                self._loading = False
+            self._set_unsaved(False)
+            self.update_ui()
+        self.horizonsChanged.emit(self.horizons)
 
     def on_show_fault_toggled(self, checked):
         """Maneja el cambio en el checkbox de visualización de falla."""
         self.canvas.show_fault_line = checked
         self.canvas.update()
 
-    def on_show_canvas_toggled(self, checked):
-        """Maneja la visibilidad del Lienzo 2D desde el checkbox."""
-        if self.dock_canvas:
-            self.dock_canvas.setVisible(checked)
-            QTimer.singleShot(0, self._refresh_tabified_docks)
-
-    def on_show_explorer_toggled(self, checked):
-        """Maneja la visibilidad del Explorador desde el checkbox."""
-        if self.dock_explorer:
-            self.dock_explorer.setVisible(checked)
-            QTimer.singleShot(0, self._refresh_tabified_docks)
-
-    def on_show_dem_profile_toggled(self, checked):
-        """Maneja la visibilidad del Perfil Topográfico desde el checkbox."""
-        if self.dock_dem_profile:
-            self.dock_dem_profile.setVisible(checked)
-
     def on_canvas_visibility_changed(self, visible):
-        """Actualiza el checkbox del Lienzo 2D cuando la visibilidad del dock cambia
-        externamente.
-        """
-        self.show_canvas_check.blockSignals(True)
-        self.show_canvas_check.setChecked(visible)
-        self.show_canvas_check.blockSignals(False)
+        """El Lienzo 2D se mostró u ocultó (desde su ícono o su pestaña)."""
         # Diferir la tabificación al siguiente ciclo del event loop para evitar
         # access violation al llamar tabifyDockWidget durante hideChildren de Qt
         QTimer.singleShot(0, self._refresh_tabified_docks)
 
     def on_explorer_visibility_changed(self, visible):
-        """Actualiza el checkbox del Explorador cuando la visibilidad del dock cambia
-        externamente.
-        """
-        self.show_explorer_check.blockSignals(True)
-        self.show_explorer_check.setChecked(visible)
-        self.show_explorer_check.blockSignals(False)
-        # Diferir la tabificación al siguiente ciclo del event loop para evitar
-        # access violation al llamar tabifyDockWidget durante hideChildren de Qt
+        """El Explorador se mostró u ocultó: refrescar su lista al mostrarse."""
         QTimer.singleShot(0, self._refresh_tabified_docks)
-        # Refresca el contenido del explorador cuando se hace visible
         if visible:
             self.load_explorer_features()
-
-    def on_dem_profile_visibility_changed(self, visible):
-        """Actualiza el checkbox del Perfil Topográfico cuando la visibilidad del dock
-        cambia externamente.
-        """
-        self.show_dem_profile_check.blockSignals(True)
-        self.show_dem_profile_check.setChecked(visible)
-        self.show_dem_profile_check.blockSignals(False)
 
     def _refresh_tabified_docks(self):
         """Tabifica editor, canvas y explorador sólo cuando corresponde."""
@@ -738,20 +933,21 @@ class ProfilePanel(QWidget):
             self.depth_label.setText("Profundidad total: 0 cm")
 
         # Actualizar estado de botones
-        has_feature = self.current_feature is not None
-        self.add_button.setEnabled(
-            True
-        )  # Permitir añadir aunque no haya feature (para plantillas)
         has_horizons = len(self.horizons) > 0
+        self.add_button.setEnabled(True)  # también sin entidad (borrador)
         self.clear_button.setEnabled(has_horizons)
         self.edit_button.setEnabled(False)
         self.delete_button.setEnabled(False)
-        self.save_template_button.setEnabled(has_horizons)
-        self.apply_template_button.setEnabled(has_feature)
-        self.save_profile_button.setEnabled(has_feature)
+        self.up_button.setEnabled(False)
+        self.down_button.setEnabled(False)
+        self.save_template_action.setEnabled(
+            has_horizons and self.layer_combo.currentLayer() is not None
+        )
+        self.apply_template_action.setEnabled(self.layer_combo.currentLayer() is not None)
         self.export_img_button.setEnabled(has_horizons)
         self.pdf_report_button.setEnabled(self.current_layer is not None)
         self._update_shape_buttons()
+        self._refresh_save_state()
 
     def add_horizon(self):
         """Abre el diálogo para añadir un nuevo horizonte."""
@@ -776,30 +972,19 @@ class ProfilePanel(QWidget):
                 # Espesor en cm (no los valores en pantalla, que pueden estar en m)
                 new_horizon.bottom = new_horizon.top + dialog.thickness_cm()
 
-            # Validar (opcional ahora que reencadenamos, pero bueno mantenerlo)
             is_valid, error_msg = HorizonManager.validate_horizons(
                 self.horizons + [new_horizon]
             )
-
-            # Si no es válido y auto-encadenar está off, avisar
             if not is_valid and not self.auto_chain_check.isChecked():
                 QMessageBox.warning(self, "Error de validación", error_msg)
                 return
 
-            # Añadir horizonte
             self.horizons.append(new_horizon)
-
-            # Re-encadenar todo si está activo
             if self.auto_chain_check.isChecked():
                 self.horizons = HorizonManager.rechain_horizons(self.horizons)
 
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
-
-            self.update_ui()
-            self.horizonsChanged.emit(self.horizons)
-
-            # Actualizar indicador en el explorador
-            self.load_explorer_features()
+            self._changed()
+            self.horizon_list.setCurrentRow(len(self.horizons) - 1)
 
     def edit_selected_horizon(self):
         """Edita el horizonte seleccionado en la lista."""
@@ -807,9 +992,7 @@ class ProfilePanel(QWidget):
         if not selected_items:
             return
 
-        item = selected_items[0]
-        index = item.index
-
+        index = selected_items[0].index
         dialog = HorizonDialog(self, self.horizons[index])
 
         if dialog.exec() == HorizonDialog.DialogCode.Accepted:
@@ -817,24 +1000,15 @@ class ProfilePanel(QWidget):
             new_horizon.copy_shape_from(self.horizons[index])
             self.horizons[index] = new_horizon
 
-            # Re-encadenar todo si está activo
             if self.auto_chain_check.isChecked():
                 self.horizons = HorizonManager.rechain_horizons(self.horizons)
             else:
-                # Si no está activo, al menos validamos
                 is_valid, error_msg = HorizonManager.validate_horizons(self.horizons)
                 if not is_valid:
                     QMessageBox.warning(self, "Error de validación", error_msg)
-                    # Opcional: revertir cambio si no es válido
-                    # return
 
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
-
-            self.update_ui()
-            self.horizonsChanged.emit(self.horizons)
-
-            # Actualizar indicador en el explorador
-            self.load_explorer_features()
+            self._changed()
+            self.horizon_list.setCurrentRow(index)
 
     def delete_selected_horizon(self):
         """Elimina el horizonte seleccionado."""
@@ -842,47 +1016,37 @@ class ProfilePanel(QWidget):
         if not selected_items:
             return
 
-        item = selected_items[0]
-        index = item.index
-
+        index = selected_items[0].index
         reply = QMessageBox.question(
             self,
             "Confirmar eliminación",
-            f"¿Está seguro de eliminar el horizonte '{self.horizons[index].name}'?",
+            f"¿Eliminar el horizonte '{self.horizons[index].name}'?\n"
+            "(Puedes recuperarlo con «Descartar» mientras no guardes.)",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-
         if reply == QMessageBox.StandardButton.Yes:
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
             self.horizons.pop(index)
-            self.update_ui()
-            self.horizonsChanged.emit(self.horizons)
-
-            # Actualizar indicador en el explorador
-            self.load_explorer_features()
+            if self.auto_chain_check.isChecked():
+                self.horizons = HorizonManager.rechain_horizons(self.horizons)
+            self._changed()
 
     def clear_all_horizons(self):
-        """Elimina todos los horizontes del feature actual."""
+        """Elimina todos los horizontes del perfil en edición."""
         if not self.horizons:
             return
 
         reply = QMessageBox.question(
             self,
             "Confirmar eliminación",
-            "¿Está seguro de eliminar TODOS los horizontes del perfil?",
+            "¿Quitar TODOS los horizontes del perfil?\n"
+            "(Puedes recuperarlos con «Descartar» mientras no guardes.)",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-
         if reply == QMessageBox.StandardButton.Yes:
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
             self.horizons = []
-            self.update_ui()
-            self.horizonsChanged.emit(self.horizons)
-
-            # Actualizar indicador en el explorador
-            self.load_explorer_features()
+            self._changed()
 
     def move_selected_up(self):
         """Mueve el horizonte seleccionado una posición hacia arriba."""
@@ -892,78 +1056,77 @@ class ProfilePanel(QWidget):
                 self.horizons[index - 1],
                 self.horizons[index],
             )
-
-            # Re-encadenar si está activo
             if self.auto_chain_check.isChecked():
                 self.horizons = HorizonManager.rechain_horizons(self.horizons)
-
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
-            self.update_ui()
+            self._changed()
             self.horizon_list.setCurrentRow(index - 1)
-            self.horizonsChanged.emit(self.horizons)
 
     def move_selected_down(self):
         """Mueve el horizonte seleccionado una posición hacia abajo."""
         index = self.horizon_list.currentRow()
-        if index < len(self.horizons) - 1:
+        if 0 <= index < len(self.horizons) - 1:
             self.horizons[index], self.horizons[index + 1] = (
                 self.horizons[index + 1],
                 self.horizons[index],
             )
-
-            # Re-encadenar si está activo
             if self.auto_chain_check.isChecked():
                 self.horizons = HorizonManager.rechain_horizons(self.horizons)
-
-            # ELIMINADO GUARDADO AUTOMÁTICO - Ahora se usa el botón "Guardar Perfil"
-            self.update_ui()
+            self._changed()
             self.horizon_list.setCurrentRow(index + 1)
-            self.horizonsChanged.emit(self.horizons)
 
     def save_layer_template(self):
-        """Guarda los horizontes actuales como plantilla para la capa seleccionada."""
+        """Guarda los horizontes actuales como plantilla de la capa."""
         layer = self.layer_combo.currentLayer()
         if not layer:
-            QMessageBox.warning(self, "Error", "Debe seleccionar una capa.")
+            QMessageBox.warning(self, "Plantilla", "Debe seleccionar una capa.")
             return
-
         HorizonManager.save_layer_profile(layer, self.horizons)
-        QMessageBox.information(
-            self,
-            "Perfil Guardado",
-            f"Se ha guardado el perfil para la capa '{layer.name()}'.",
+        self._notify(
+            f"Plantilla de {len(self.horizons)} horizonte(s) guardada para la capa "
+            f"«{layer.name()}»."
         )
 
     def apply_layer_template(self):
-        """Aplica la plantilla de la capa al feature actual."""
-        if not self.current_feature or not self.current_layer:
-            QMessageBox.warning(
-                self, "Error", "Debe seleccionar una entidad en el mapa."
-            )
-            return
-
-        template_horizons = HorizonManager.get_layer_profile(self.current_layer)
+        """Carga la plantilla de la capa en el perfil en edición (sin guardar)."""
+        layer = self.current_layer or self.layer_combo.currentLayer()
+        template_horizons = HorizonManager.get_layer_profile(layer)
         if not template_horizons:
-            QMessageBox.warning(
-                self, "Sin Perfil", "Esta capa no tiene un perfil guardado."
+            QMessageBox.information(
+                self,
+                "Sin plantilla",
+                "Esta capa aún no tiene plantilla. Crea los horizontes y usa "
+                "«Plantilla ▾ → Guardar estos horizontes como plantilla».",
             )
             return
+        if self.horizons:
+            reply = QMessageBox.question(
+                self,
+                "Cargar plantilla",
+                "La plantilla reemplazará los horizontes que ves ahora. ¿Continuar?",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.Yes,
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                return
         self.horizons = template_horizons
-        # ELIMINADO GUARDADO AUTOMÁTICO - El usuario debe presionar "Guardar
-        # Perfil" para persistir
-        self.update_ui()
-        self.horizonsChanged.emit(self.horizons)
-        self.load_explorer_features()
+        self._changed()
 
     def save_current_profile(self):
-        """Guarda los horizontes actuales en la entidad seleccionada."""
+        """Guarda el perfil en la entidad seleccionada.
+
+        Sin entidad seleccionada, activa la selección en el mapa y guarda en la
+        entidad en la que se haga clic. Devuelve True si quedó guardado.
+        """
+        if not self._dirty and not self._save_on_pick:
+            return True
         if not self.current_feature or not self.current_layer:
-            QMessageBox.warning(
-                self,
-                "Error",
-                "Debe seleccionar una entidad en el mapa para guardar el perfil.",
-            )
-            return
+            if self._save_on_pick:
+                return False
+            self._save_on_pick = True
+            self._refresh_save_state()
+            if self.plugin_instance:
+                self.plugin_instance.activate_map_tool()
+            return False
 
         profile_id = self.profile_id_edit.text().strip()
         description = self.profile_desc_edit.toPlainText().strip()
@@ -976,53 +1139,59 @@ class ProfilePanel(QWidget):
             self.horizons,
         )
 
-        if success:
-            # Re-cargar el feature fresco para sincronizar el estado interno
-            fresh = self.current_layer.getFeature(self.current_feature.id())
-            if fresh.isValid():
-                self.current_feature = fresh
-
-            self._set_unsaved(False)
-            QMessageBox.information(
-                self,
-                "Perfil Guardado",
-                "El perfil ha sido guardado exitosamente para la entidad ID: "
-                f"{self.current_feature.id()}.",
-            )
-            # Actualizar la interfaz y el explorador
-            self.update_ui()
-            self.load_explorer_features()
-            # Emitir señal para notificar a otros componentes
-            self.horizonsChanged.emit(self.horizons)
-        else:
+        if not success:
             QMessageBox.critical(
                 self,
                 "Error",
-                "No se pudo guardar el perfil en la entidad. Verifique si la capa es "
-                "editable o si hay restricciones de permisos.",
+                "No se pudo guardar el perfil. Verifique que la carpeta de la capa "
+                "permita escritura y que la capa sea editable.",
             )
+            return False
+
+        # Re-cargar el feature fresco para sincronizar el estado interno
+        fresh = self.current_layer.getFeature(self.current_feature.id())
+        if fresh.isValid():
+            self.current_feature = fresh
+
+        self._set_unsaved(False)
+        self.update_ui()
+        self.load_explorer_features()
+        self.horizonsChanged.emit(self.horizons)
+        self.profileSaved.emit(self.current_layer)
+        self._notify(f"Perfil guardado en la entidad {self.current_feature.id()}.")
+        return True
 
     def on_layer_combo_changed(self, layer):
         """Maneja el cambio de capa en el combo box."""
-        # Al cambiar de capa, limpiamos la selección de entidad actual
-        # para cumplir con el requisito de interfaz vacía hasta selección explícita
-        self.current_feature = None
+        if layer is self.current_layer:
+            return
+        if self.current_feature is not None and not self._resolve_unsaved():
+            # Cancelado: volver a la capa anterior
+            self.layer_combo.blockSignals(True)
+            self.layer_combo.setLayer(self.current_layer)
+            self.layer_combo.blockSignals(False)
+            return
+
         self.current_layer = layer
-
-        # Resetear horizontes a una lista vacía al cambiar de capa (sin
-        # selección de punto)
-        # El usuario puede usar "Aplicar a Entidad" más tarde si hay una plantilla
-        self.horizons = []
-        self.profile_id_edit.setText("")
-        self.profile_desc_edit.setPlainText("")
+        if self.current_feature is not None:
+            # Sin entidad seleccionada en la nueva capa: interfaz vacía
+            self.current_feature = None
+            self._loading = True
+            try:
+                self.horizons = []
+                self.profile_id_edit.setText("")
+                self.profile_desc_edit.setPlainText("")
+            finally:
+                self._loading = False
+            self._set_unsaved(False)
+        # (Un borrador sin entidad se conserva al cambiar de capa)
         self.update_ui()
+        self.horizonsChanged.emit(self.horizons)
 
-        # Requisito: Al elegir el archivo (capa), el plugin asegura que tenga
-        # el campo edafo_id
+        # Al elegir la capa, asegurar que tenga el campo edafo_id
         if layer:
             HorizonManager.ensure_id_field(layer)
 
-        # Actualizar el explorador de la nueva capa
         self.load_explorer_features()
 
     def load_explorer_features(self):
@@ -1090,29 +1259,19 @@ class ProfilePanel(QWidget):
 
         feature = self.current_layer.getFeature(fid)
         if feature.isValid():
-            # Traer al frente el panel del editor
             if self.dock_editor:
                 self.dock_editor.raise_()
-
-            # Establecer el feature
-            self.set_feature(feature, self.current_layer)
-
-            # Resaltar en el mapa
+            self.request_feature(feature, self.current_layer)
             if iface:
                 iface.mapCanvas().flashFeatureIds(self.current_layer, [feature.id()])
-                # Opcional: centrar mapa
-                # iface.mapCanvas().setExtent(feature.geometry().boundingBox())
-                # iface.mapCanvas().refresh()
+                    # Opcional: centrar mapa
+                    # iface.mapCanvas().setExtent(feature.geometry().boundingBox())
+                    # iface.mapCanvas().refresh()
 
     def refresh(self):
-        """Refresca los horizontes desde el feature (tras cambios externos)."""
-        if self.current_feature and self.current_layer:
-            profile_id, description, self.horizons = HorizonManager.get_profile_data(
-                self.current_feature, self.current_layer
-            )
-            self.profile_id_edit.setText(str(profile_id) if profile_id != -1 else "")
-            self.profile_desc_edit.setPlainText(description)
-            self.update_ui()
+        """Recarga el perfil desde el disco (tras cambios externos)."""
+        if self.current_feature and self.current_layer and not self._dirty:
+            self.set_feature(self.current_feature, self.current_layer)
 
     def export_profile_image(self):
         """Exporta el perfil actual como una imagen."""
@@ -1120,9 +1279,10 @@ class ProfilePanel(QWidget):
             QMessageBox.warning(self, "Sin datos", "No hay horizontes para exportar.")
             return
 
-        default_name = (
-            f"perfil_{self.profile_id_edit.text() or self.current_feature.id()}.png"
-        )
+        name = self.profile_id_edit.text().strip()
+        if not name and self.current_feature is not None:
+            name = str(self.current_feature.id())
+        default_name = f"perfil_{name or 'borrador'}.png"
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             "Guardar Perfil como Imagen",
@@ -1151,9 +1311,6 @@ class ProfilePanel(QWidget):
         )
 
         if file_path:
-            # Guardar el feature actual para restaurarlo después
-            original_feature = self.current_feature
-
             # El perfil abierto en el editor se exporta tal como se ve (incluye
             # formas editadas con el lápiz aunque aún no se hayan guardado)
             overrides = {}
@@ -1171,12 +1328,9 @@ class ProfilePanel(QWidget):
             finally:
                 QApplication.restoreOverrideCursor()
 
-            # Restaurar el feature original en el panel y canvas
-            if original_feature:
-                self.set_feature(original_feature, self.current_layer)
-            else:
-                self.horizons = []
-                self.update_ui()
+            # Restaurar el Lienzo con el perfil en edición (sin perder cambios
+            # que aún no se hayan guardado)
+            self.update_ui()
 
             if success:
                 QMessageBox.information(self, "Informe PDF Generado", message)

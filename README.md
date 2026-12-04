@@ -173,9 +173,16 @@ Esta pestaña se divide en dos áreas:
    | `Editar` | Modifica el horizonte seleccionado |
    | `Eliminar` | Borra el horizonte seleccionado |
    | `Limpiar Todo` | Elimina todos los horizontes del perfil |
-   | `Guardar Perfil Capa` | Guarda como plantilla para esta capa |
-   | `Aplicar a Entidad` | Aplica la plantilla al feature actual |
-   | `Guardar en Entidad` | Guarda los cambios en el feature |
+   | `💾 Guardar cambios` | Guarda el perfil en la entidad (Ctrl+S). Sin entidad seleccionada, pide hacer clic en ella en el mapa |
+   | `↶ Descartar` | Deshace todos los cambios y vuelve a lo último guardado |
+   | `Plantilla ▾` | Guarda los horizontes como plantilla de la capa o la carga en el perfil |
+
+   Un aviso de color en la parte superior indica siempre la entidad activa y si hay
+   cambios sin guardar. Si cambias de entidad o de capa con cambios pendientes, SoilTool
+   pregunta si guardarlos o descartarlos.
+
+   Los paneles (Editor, Lienzo 2D, Explorador y Perfil topográfico) se abren y cierran
+   con sus íconos en la barra de herramientas **SoilTool**.
 
 #### 🔍 Pestaña "Explorador"
 
@@ -239,11 +246,10 @@ Esta pestaña se divide en dos áreas:
 
 ### Paso 7: Guardar los Cambios
 
-**Importante:** Los cambios se guardan automáticamente en la memoria del plugin, pero debes guardar explícitamente en la entidad:
-
-1. Después de añadir/editar horizontes, haz clic en **`Guardar en Entidad`**
-2. Verás un mensaje: `"Perfil guardado correctamente en la entidad"`
-3. Los datos se almacenarán en el campo `edafo_horizons` de la tabla de atributos
+1. Después de añadir/editar horizontes (el aviso se pone amarillo: «cambios sin guardar»), haz clic en **`💾 Guardar cambios`** o pulsa **Ctrl+S**
+2. El aviso se pone verde y QGIS muestra «Perfil guardado» en la barra de mensajes
+3. Si aún no habías elegido entidad, el botón dice **`Guardar en una entidad…`**: púlsalo y haz clic en la entidad del mapa
+4. ¿Te equivocaste? **`↶ Descartar`** vuelve a la última versión guardada
 
 ---
 
@@ -251,14 +257,13 @@ Esta pestaña se divide en dos áreas:
 
 **Guardar una plantilla:**
 1. Crea un perfil de ejemplo con los horizontes deseados
-2. Haz clic en **`Guardar Perfil Capa`**
+2. Abre **`Plantilla ▾`** → **Guardar estos horizontes como plantilla de la capa**
 3. El perfil se guarda como plantilla para esa capa específica
 
 **Aplicar una plantilla a una entidad:**
 1. Selecciona una entidad en el mapa (Paso 2)
-2. Haz clic en **`Aplicar a Entidad`**
-3. El perfil de plantilla se copiará a esta entidad
-4. Haz clic en **`Guardar en Entidad`** para confirmar
+2. Abre **`Plantilla ▾`** → **Cargar la plantilla de la capa en este perfil**
+3. Haz clic en **`💾 Guardar cambios`** para confirmar
 
 ---
 
@@ -365,7 +370,16 @@ Por favor reporta errores en: https://github.com/Felipe-Flores-creator/SoilTool_
 
 ## 🔄 Historial de Versiones
 
-### v1.2.0 (Actual)
+### v1.3.0 (Actual)
+- ✅ Barra de herramientas SoilTool: un ícono por panel (Editor, Lienzo 2D, Explorador, Perfil topográfico)
+- ✅ Guardado simplificado: un solo «Guardar cambios» (Ctrl+S) y «Descartar», con aviso de estado
+- ✅ Horizontes creados sin entidad: al guardar se elige la entidad en el mapa
+- ✅ Aviso al cambiar de entidad o capa con cambios sin guardar (antes se perdían)
+- ✅ Perfil topográfico: actualización en vivo al editar; columnas sin deformarse con el zoom; el zoom se conserva al redimensionar
+- ✅ Perfil topográfico: barra ◀ ▶ (y rueda del mouse) para recorrer el perfil con zoom
+- ✅ Ícono PNG para que se vea en el gestor de complementos de QGIS
+
+### v1.2.0
 - ✅ Perfil topográfico → «Análisis»: pendientes clasificadas por tramo (0–5, 5–15, 15–30, > 30 %)
 - ✅ Rasante de diseño por vértices con corte/terraplén, volúmenes por sección tipo
   (plataforma + taludes), estaciones y diagrama de masas

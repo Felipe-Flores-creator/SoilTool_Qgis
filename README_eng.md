@@ -175,9 +175,16 @@ This tab is divided into two areas:
    | `Edit` | Modifies the selected horizon |
    | `Delete` | Deletes the selected horizon |
    | `Clear All` | Removes all horizons from the profile |
-   | `Save Layer Profile` | Saves as a template for this layer |
-   | `Apply to Feature` | Applies the template to the current feature |
-   | `Save to Feature` | Saves the changes to the feature |
+   | `💾 Guardar cambios` (Save changes) | Saves the profile to the feature (Ctrl+S). With no feature selected, asks you to click it on the map |
+   | `↶ Descartar` (Discard) | Undoes all changes and goes back to the last saved version |
+   | `Plantilla ▾` (Template) | Saves the horizons as the layer template or loads it into the profile |
+
+   A coloured banner at the top always shows the active feature and whether there are
+   unsaved changes. Switching feature or layer with pending changes asks whether to save
+   or discard them.
+
+   The panels (Editor, 2D Canvas, Explorer and Topographic profile) are opened and closed
+   with their icons on the **SoilTool** toolbar.
 
 #### 🔍 "Explorer" Tab
 
@@ -241,11 +248,10 @@ This tab is divided into two areas:
 
 ### Step 7: Save Changes
 
-**Important:** Changes are automatically saved in the plugin's memory, but you must explicitly save to the feature:
-
-1. After adding/editing horizons, click on **`Save to Feature`**
-2. You will see a message: `"Profile saved successfully to feature"`
-3. The data will be stored in the `edafo_horizons` field of the attribute table
+1. After adding/editing horizons (the banner turns yellow: unsaved changes), click **`💾 Guardar cambios`** or press **Ctrl+S**
+2. The banner turns green and QGIS shows “Perfil guardado” in the message bar
+3. If no feature was selected yet, the button reads **`Guardar en una entidad…`**: click it, then click the feature on the map
+4. Made a mistake? **`↶ Descartar`** goes back to the last saved version
 
 ---
 
@@ -253,14 +259,13 @@ This tab is divided into two areas:
 
 **Save a template:**
 1. Create a sample profile with the desired horizons
-2. Click on **`Save Layer Profile`**
+2. Open **`Plantilla ▾`** → **Guardar estos horizontes como plantilla de la capa**
 3. The profile is saved as a template for that specific layer
 
 **Apply a template to a feature:**
 1. Select a feature on the map (Step 2)
-2. Click on **`Apply to Feature`**
-3. The template profile will be copied to this feature
-4. Click on **`Save to Feature`** to confirm
+2. Open **`Plantilla ▾`** → **Cargar la plantilla de la capa en este perfil**
+3. Click **`💾 Guardar cambios`** to confirm
 
 ---
 
@@ -367,7 +372,16 @@ Please report bugs at: https://github.com/Felipe-Flores-creator/SoilTool_Qgis/is
 
 ## 🔄 Version History
 
-### v1.2.0 (Current)
+### v1.3.0 (Current)
+- ✅ SoilTool toolbar: one icon per panel (Editor, 2D Canvas, Explorer, Topographic profile)
+- ✅ Simpler saving: a single “Save changes” (Ctrl+S) and “Discard”, with a status banner
+- ✅ Horizons created with no feature: on save, pick the feature on the map
+- ✅ Warning when switching feature or layer with unsaved changes (they used to be lost)
+- ✅ Topographic profile: live update while editing; columns no longer stretch when zooming; zoom kept on resize
+- ✅ Topographic profile: ◀ ▶ scroll bar (and mouse wheel) to move along the profile when zoomed in
+- ✅ PNG icon so it shows in the QGIS plugin manager
+
+### v1.2.0
 - ✅ Topographic profile → “Análisis”: slopes classified by segment (0–5, 5–15, 15–30, > 30 %)
 - ✅ Design grade line from vertices with cut/fill, volumes from a typical section
   (platform + side slopes), stations and mass haul diagram

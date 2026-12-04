@@ -2,11 +2,29 @@
 name=SoilTool
 description=Interactive soil profile visualization tool for QGIS.
 about=Scientific tool for visualising and managing soil profiles directly in QGIS vector layers. It allows adding horizons with custom properties like texture, color, and boundaries. Uses NumPy and Matplotlib, which are bundled with QGIS on Windows and macOS (on Linux, install python3-numpy and python3-matplotlib if missing).
-version=1.2.0
+version=1.3.0
 qgisMinimumVersion=3.0
 qgisMaximumVersion=4.99
 supportsQt6=True
 changelog=
+    1.3.0
+    - Barra de herramientas SoilTool: cada panel (Editor, Lienzo 2D,
+      Explorador, Perfil topográfico) se abre y cierra con su propio ícono;
+      si el panel está detrás de otra pestaña, el ícono lo trae al frente
+    - Guardado simplificado: un solo botón «Guardar cambios» (Ctrl+S) y
+      «Descartar» para volver a lo guardado, con aviso de estado
+    - Se pueden crear horizontes sin entidad seleccionada: al guardar se
+      elige la entidad en el mapa (ya no hace falta pasar por la plantilla)
+    - Al cambiar de entidad o de capa con cambios sin guardar, se pregunta
+      si guardarlos o descartarlos (antes se perdían)
+    - Plantilla de capa movida a un menú «Plantilla ▾»
+    - Perfil topográfico: se actualiza en vivo al editar horizontes y al
+      cambiar DEM, capa de suelos o paso de muestreo
+    - Perfil topográfico: las columnas ya no se estiran al hacer zoom y el
+      zoom se conserva al redimensionar el panel
+    - Perfil topográfico: barra de desplazamiento con botones ◀ ▶ (y rueda
+      del mouse) para recorrer el perfil cuando se hizo zoom
+    - Ícono del complemento en PNG para que se vea en el gestor de complementos
     1.2.0
     - Perfil topográfico: panel «Análisis» con pendientes clasificadas por
       tramo (0–5, 5–15, 15–30, > 30 %), con longitud mínima de tramo
@@ -45,6 +63,6 @@ tracker=https://github.com/Felipe-Flores-creator/SoilTool_Qgis/issues
 experimental=False
 category=Vector
 tags=soil, pedology, profile, scientific, edaphology
-icon=resources/icon.svg
+icon=resources/icon.png
 license=GPLv2
 license_file=LICENSE

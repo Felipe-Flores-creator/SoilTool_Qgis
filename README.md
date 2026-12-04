@@ -45,7 +45,7 @@ Plugin para QGIS que permite la visualización interactiva de perfiles de suelo 
 
 ## 📋 Requisitos
 
-- QGIS 3.0 o superior (compatible con QGIS 4)
+- QGIS 4.4 o superior
 - NumPy y Matplotlib: vienen incluidas con QGIS en Windows y macOS. En Linux,
   si faltan, instala `python3-numpy` y `python3-matplotlib`.
   Matplotlib solo se necesita para el perfil topográfico dinámico.
@@ -62,13 +62,13 @@ El directorio de plugins varía según tu sistema operativo:
 
 | Sistema Operativo | Ruta del Directorio |
 |-------------------|---------------------|
-| **Windows** | `C:\Users\[TuUsuario]\AppData\Roaming\QGIS\QGIS3\profiles\default\python\plugins\` |
-| **Linux** | `~/.local/share/QGIS/QGIS3/profiles/default/python/plugins/` |
-| **macOS** | `~/Library/Application Support/QGIS/QGIS3/profiles/default/python/plugins/` |
+| **Windows** | `C:\Users\[TuUsuario]\AppData\Roaming\QGIS\QGIS4\profiles\default\python\plugins\` |
+| **Linux** | `~/.local/share/QGIS/QGIS4/profiles/default/python/plugins/` |
+| **macOS** | `~/Library/Application Support/QGIS/QGIS4/profiles/default/python/plugins/` |
 
 > **Nota para Windows**: La carpeta `AppData` está oculta por defecto. Para acceder:
 > 1. Abre el Explorador de Archivos
-> 2. En la barra de direcciones, pega: `%APPDATA%\QGIS\QGIS3\profiles\default\python\plugins\`
+> 2. En la barra de direcciones, pega: `%APPDATA%\QGIS\QGIS4\profiles\default\python\plugins\`
 > 3. Presiona Enter
 
 #### Paso 2: Copiar el Plugin
@@ -378,6 +378,7 @@ Por favor reporta errores en: https://github.com/Felipe-Flores-creator/SoilTool_
 ## 🔄 Historial de Versiones
 
 ### v1.3.1 (Actual)
+- ✅ Requiere QGIS 4.4 o superior (versión probada)
 - ✅ Guardado seguro: escritura atómica del archivo de perfiles; si está dañado no se sobrescribe y se respalda
 - ✅ Elegir una capa ya no modifica su archivo (el campo `edafo_id` se crea al guardar)
 - ✅ El enlace entidad-perfil se conserva aunque se descarte la edición de la capa

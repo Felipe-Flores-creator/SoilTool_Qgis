@@ -323,23 +323,30 @@ Cada tipo de material tiene una textura única:
 
 ### Estructura del Plugin
 ```
-edafo_interact_v2/
-├── __init__.py              # Inicialización del plugin
-├── edafo_interact.py        # Clase principal
-├── metadata.txt             # Metadatos del plugin
+SoilTool/
+├── __init__.py                  # Punto de entrada (classFactory)
+├── edafo_interact.py            # Clase principal: barra de herramientas y paneles
+├── metadata.txt                 # Metadatos del plugin
 ├── core/
-│   ├── __init__.py
-│   ├── map_tool.py          # Herramienta de selección
-│   ├── profile_engine.py    # Motor de visualización
-│   ├── horizon_manager.py   # Gestor de horizontes
-│   └── materials.py         # Materiales predefinidos
+│   ├── horizon_manager.py       # Guardado de perfiles (archivo <capa>_profiles.json)
+│   ├── profile_engine.py        # Horizontes y geometría de los límites
+│   ├── map_tool.py              # Selección de entidades y miniperfil
+│   ├── profile_map_tool.py      # Trazado de la línea del perfil topográfico
+│   ├── dynamic_profile_engine.py # Muestreo del DEM y unidades de suelo
+│   ├── earthworks.py            # Pendientes, rasante y movimiento de tierra
+│   ├── soil_symbology.py        # Simbología de materiales
+│   ├── report_generator.py      # Informe PDF de perfiles
+│   ├── topo_report.py           # Informe PDF del perfil topográfico
+│   ├── materials.py             # Materiales predefinidos
+│   ├── stable_rng.py            # Generador determinista de patrones
+│   └── log_utils.py             # Registro en el panel de mensajes de QGIS
 ├── ui/
-│   ├── __init__.py
-│   ├── profile_canvas.py    # Canvas de visualización
-│   ├── profile_panel.py     # Panel principal
-│   └── horizon_dialog.py    # Diálogo de edición
-└── resources/
-    └── icon.svg             # Icono del plugin
+│   ├── profile_panel.py         # Editor de perfil y Explorador
+│   ├── profile_canvas.py        # Lienzo 2D
+│   ├── horizon_dialog.py        # Diálogo de horizonte
+│   ├── dynamic_profile_dock.py  # Panel del perfil topográfico
+│   └── terrain_analysis_panel.py # Panel de análisis (tramos, rasante, volúmenes)
+└── resources/                   # Íconos
 ```
 
 ## 🤝 Contribuciones
@@ -370,7 +377,16 @@ Por favor reporta errores en: https://github.com/Felipe-Flores-creator/SoilTool_
 
 ## 🔄 Historial de Versiones
 
-### v1.3.0 (Actual)
+### v1.3.1 (Actual)
+- ✅ Guardado seguro: escritura atómica del archivo de perfiles; si está dañado no se sobrescribe y se respalda
+- ✅ Elegir una capa ya no modifica su archivo (el campo `edafo_id` se crea al guardar)
+- ✅ El enlace entidad-perfil se conserva aunque se descarte la edición de la capa
+- ✅ Aviso claro con capas que no son archivos (temporales, bases de datos, servicios web)
+- ✅ Explorador más rápido en capas grandes; validación de espesor en el diálogo de horizonte
+- ✅ Perfil topográfico: trazar no se bloquea si la línea sale del DEM o cruza zonas sin dato
+- ✅ Limpieza de código antiguo sin uso
+
+### v1.3.0
 - ✅ Barra de herramientas SoilTool: un ícono por panel (Editor, Lienzo 2D, Explorador, Perfil topográfico)
 - ✅ Guardado simplificado: un solo «Guardar cambios» (Ctrl+S) y «Descartar», con aviso de estado
 - ✅ Horizontes creados sin entidad: al guardar se elige la entidad en el mapa

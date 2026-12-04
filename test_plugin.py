@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
 """
-Script de prueba para verificar el funcionamiento del plugin EdafoInteract v2.
+Script de prueba para verificar el funcionamiento del plugin SoilTool.
 Este script no es parte del plugin, solo sirve para desarrollo y testing.
 """
 
@@ -135,7 +135,7 @@ def test_profile_panel():
 
 def main():
     """Ejecuta todas las pruebas."""
-    print("🧪 Iniciando pruebas del plugin EdafoInteract v2\n")
+    print("🧪 Iniciando pruebas del plugin SoilTool\n")
 
     # Añadir el directorio actual al path
     sys.path.insert(0, str(Path(__file__).parent))

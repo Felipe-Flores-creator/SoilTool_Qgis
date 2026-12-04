@@ -1,14 +1,32 @@
 import json
+import os
+import shutil
+import tempfile
+import time
 import uuid
+
 from qgis.PyQt.QtGui import QColor
-from qgis.core import QgsField
+from qgis.core import Qgis, QgsField, QgsMessageLog, QgsProviderRegistry
 from qgis.PyQt.QtCore import QVariant
 from .profile_engine import HorizonData
 
-import os
-
 # Nombre del campo para el enlace (ID único)
 ID_FIELD_NAME = "edafo_id"
+
+LOG_TAG = "SoilTool"
+
+
+class ProfileStorageError(Exception):
+    """El archivo de perfiles existe pero no se puede leer (dañado o bloqueado)."""
+
+
+def _log(message, level=Qgis.Warning):
+    QgsMessageLog.logMessage(message, LOG_TAG, level)
+
+
+# Caché de lectura: {ruta: (mtime_ns, tamaño, datos)}. Evita releer y
+# decodificar el JSON completo por cada entidad (Explorador, vista previa).
+_CACHE = {}
 
 
 class HorizonManager:
@@ -17,69 +35,147 @@ class HorizonManager:
     """
 
     @staticmethod
-    def get_storage_path(layer):
-        """Calcula la ruta del archivo de perfiles basado en la fuente de la capa."""
-        if not layer or not layer.source():
+    def _source_file(layer):
+        """Ruta del archivo de datos de la capa, o None si no es un archivo."""
+        if not layer:
             return None
-
-        source_path = layer.source()
-        # Si es un shapefile, el source es el .shp
-        # Quitamos la extensión y añadimos _profiles.json
-        base_path = os.path.splitext(source_path)[0]
-        return f"{base_path}_profiles.json"
+        try:
+            provider = layer.providerType()
+            source = layer.source()
+        except (AttributeError, RuntimeError):
+            return None
+        if not source:
+            return None
+        path = None
+        try:
+            parts = QgsProviderRegistry.instance().decodeUri(provider, source)
+            path = parts.get("path") if parts else None
+        except Exception:
+            path = None
+        if not path and provider == "ogr":
+            path = source.split("|", 1)[0]
+        if path and os.path.isfile(path):
+            return path
+        return None
 
     @staticmethod
-    def _read_all_profiles(layer):
-        """Lee el archivo JSON completo de la capa."""
+    def is_supported_layer(layer):
+        """True si los perfiles de la capa se pueden guardar junto a su archivo.
+
+        Capas en memoria, bases de datos (PostGIS...) y servicios web no tienen
+        una carpeta donde guardar el archivo de perfiles.
+        """
+        return HorizonManager._source_file(layer) is not None
+
+    @staticmethod
+    def get_storage_path(layer):
+        """Ruta del archivo de perfiles (<archivo de la capa>_profiles.json)."""
+        path = HorizonManager._source_file(layer)
+        if not path:
+            return None
+        return f"{os.path.splitext(path)[0]}_profiles.json"
+
+    @staticmethod
+    def _read_all_profiles(layer, strict=False):
+        """Lee el archivo JSON completo de la capa.
+
+        Si el archivo existe pero está dañado: con strict=True lanza
+        ProfileStorageError (para no sobrescribirlo al guardar); si no, registra
+        el problema y devuelve {}.
+        El diccionario devuelto puede estar en caché: no modificarlo.
+        """
         path = HorizonManager.get_storage_path(layer)
         if not path or not os.path.exists(path):
             return {}
 
         try:
+            st = os.stat(path)
+            cached = _CACHE.get(path)
+            if cached and cached[0] == st.st_mtime_ns and cached[1] == st.st_size:
+                return cached[2]
             with open(path, "r", encoding="utf-8") as f:
-                return json.load(f)
+                data = json.load(f)
+            if not isinstance(data, dict):
+                raise ValueError("el contenido no es un diccionario de perfiles")
+            _CACHE[path] = (st.st_mtime_ns, st.st_size, data)
+            return data
         except Exception as e:
-            print(f"Error leyendo archivo de perfiles: {e}")
+            _CACHE.pop(path, None)
+            msg = f"No se pudo leer el archivo de perfiles {path}: {e}"
+            _log(msg)
+            if strict:
+                raise ProfileStorageError(msg) from e
             return {}
 
     @staticmethod
+    def backup_damaged_file(layer):
+        """Copia el archivo de perfiles dañado a <nombre>.danado-<fecha>.json."""
+        path = HorizonManager.get_storage_path(layer)
+        if not path or not os.path.exists(path):
+            return None
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        backup = f"{os.path.splitext(path)[0]}.danado-{stamp}.json"
+        try:
+            shutil.copy2(path, backup)
+            return backup
+        except OSError as e:
+            _log(f"No se pudo respaldar {path}: {e}")
+            return None
+
+    @staticmethod
     def _write_all_profiles(layer, data):
-        """Escribe el archivo JSON completo de la capa."""
+        """Escribe el archivo JSON completo de forma atómica.
+
+        Se escribe primero un archivo temporal en la misma carpeta y luego se
+        reemplaza el original: un corte a mitad de escritura nunca deja el
+        archivo de perfiles a medias.
+        """
         path = HorizonManager.get_storage_path(layer)
         if not path:
             return False
-        # try, si hay un error me lo va a mostrar con el print
-        # with open significa abrir el archivo con las siguientes instrucciones
-        # json.dump se usa para guardar los datos en el archivo json
-
+        folder = os.path.dirname(path) or "."
+        tmp_path = None
         try:
-            with open(path, "w", encoding="utf-8") as f:
+            fd, tmp_path = tempfile.mkstemp(
+                prefix=".soiltool_", suffix=".tmp", dir=folder
+            )
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=4)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+            tmp_path = None
+            st = os.stat(path)
+            _CACHE[path] = (st.st_mtime_ns, st.st_size, data)
             return True
         except Exception as e:
-            print(f"Error escribiendo archivo de perfiles: {e}")
+            _CACHE.pop(path, None)
+            _log(f"No se pudo escribir el archivo de perfiles {path}: {e}")
             return False
-
-    # @staticmethod significa que la funcion se puede usar sin crear un objeto de
-    # la clase
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
     @staticmethod
     def ensure_id_field(layer):
-        """Asegura que el campo de ID existe en la capa."""
+        """Asegura que el campo de ID existe en la capa.
+
+        El campo se crea directamente en el archivo (no en el búfer de edición):
+        así no desaparece si el usuario descarta la edición de la capa.
+        """
         if not layer:
             return False
 
         idx = layer.fields().indexOf(ID_FIELD_NAME)
         if idx == -1:
             field = QgsField(ID_FIELD_NAME, QVariant.String, "Text", 50)
-            if not layer.isEditable():
-                if not layer.dataProvider().addAttributes([field]):
-                    return False
-            else:
-                if not layer.addAttribute(field):
-                    return False
+            if not layer.dataProvider().addAttributes([field]):
+                return False
             layer.updateFields()
-        return True
+        return layer.fields().indexOf(ID_FIELD_NAME) != -1
 
     @staticmethod
     def get_feature_id(feature, layer, auto_generate=True):
@@ -110,19 +206,26 @@ class HorizonManager:
         if not auto_generate:
             return None
 
+        # Entidad nueva aún no guardada en la capa (en edición): no tiene un
+        # identificador definitivo todavía
+        if feature.id() < 0:
+            return None
+
         new_id = str(uuid.uuid4())[:8]
 
-        was_editable = layer.isEditable()
-        if not was_editable:
-            if not layer.startEditing():
-                return None
-
-        layer.changeAttributeValue(feature.id(), idx, new_id)
-
-        if not was_editable:
-            layer.commitChanges()
-        else:
-            layer.triggerRepaint()
+        # Escribir el ID directamente en el archivo: si la capa está en edición
+        # y el usuario descarta sus cambios, el enlace con el perfil se conserva
+        idx_provider = layer.dataProvider().fields().indexOf(ID_FIELD_NAME)
+        if idx_provider == -1:
+            return None
+        if not layer.dataProvider().changeAttributeValues(
+            {feature.id(): {idx_provider: new_id}}
+        ):
+            return None
+        if layer.isEditable():
+            # Mantener coherente el búfer de edición con lo escrito
+            layer.changeAttributeValue(feature.id(), idx, new_id)
+        layer.triggerRepaint()
 
         return new_id
 
@@ -151,8 +254,21 @@ class HorizonManager:
             ]
             return prof_id, desc, horiz
         except Exception as e:
-            print(f"Error procesando datos del perfil: {e}")
+            _log(f"Error procesando el perfil {e_id}: {e}")
             return -1, "", []
+
+    @staticmethod
+    def ids_with_profile(layer):
+        """Conjunto de edafo_id que tienen al menos un horizonte guardado.
+
+        Lee el archivo una sola vez (para listas de muchas entidades).
+        """
+        profiles = HorizonManager._read_all_profiles(layer)
+        return {
+            key
+            for key, value in profiles.items()
+            if isinstance(value, dict) and value.get("horizontes")
+        }
 
     @staticmethod
     def get_profile_cells(feature, layer=None):
@@ -230,16 +346,22 @@ class HorizonManager:
     def save_profile_data(
         feature, layer, profile_id, description, horizontes, cells=None
     ):
-        """Guardar los datos del perfil en el archivo externo vinculado por ID."""
+        """Guardar los datos del perfil en el archivo externo vinculado por ID.
+
+        Lanza ProfileStorageError si el archivo de perfiles existe pero está
+        dañado: nunca se sobrescribe (se perderían los demás perfiles).
+        """
         if feature is None or layer is None:
             return False
+        if not HorizonManager.is_supported_layer(layer):
+            return False
+
+        # Leer antes de tocar la capa: si el archivo está dañado, no seguir
+        all_profiles = dict(HorizonManager._read_all_profiles(layer, strict=True))
 
         e_id = HorizonManager.get_feature_id(feature, layer)
         if not e_id:
             return False
-
-        # Cargar perfiles existentes
-        all_profiles = HorizonManager._read_all_profiles(layer)
 
         # Preparar nuevos datos
         horizons_data = [

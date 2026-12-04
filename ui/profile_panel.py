@@ -37,7 +37,7 @@ from qgis.gui import QgsMapLayerComboBox
 from qgis.core import QgsMapLayerProxyModel
 from .profile_canvas import EdafoCanvas
 from .horizon_dialog import HorizonDialog, format_depth, preferred_depth_unit
-from ..core.horizon_manager import HorizonManager
+from ..core.horizon_manager import HorizonManager, ID_FIELD_NAME, ProfileStorageError
 from ..core.report_generator import ReportGenerator
 from ..core.log_utils import log_exception
 
@@ -64,7 +64,7 @@ class ExplorerListWidget(QListWidget):
                 self._last_visible = True
                 panel = self._find_parent_panel()
                 if panel and panel.current_layer:
-                    panel.load_explorer_features()
+                    panel.schedule_explorer_refresh()
             elif not is_visible:
                 self._last_visible = False
         except Exception:
@@ -97,7 +97,7 @@ class ExplorerDockEventFilter(QObject):
                 if self.panel and hasattr(self.panel, "load_explorer_features"):
                     try:
                         if self.panel.current_layer:
-                            self.panel.load_explorer_features()
+                            self.panel.schedule_explorer_refresh()
                     except Exception:
                         log_exception("profile_panel.ExplorerDockEventFilter.eventFilter")
         elif event.type() == QEvent.Type.Hide:
@@ -698,6 +698,12 @@ class ProfilePanel(QWidget):
             )
         elif self.current_layer is None:
             text, style = "Elige una capa de puntos o polígonos.", info
+        elif not HorizonManager.is_supported_layer(self.current_layer):
+            text, style = (
+                "Esta capa no es un archivo (temporal, base de datos o web): "
+                "expórtala a GeoPackage o Shapefile para guardar perfiles.",
+                warn,
+            )
         elif not has_feature and dirty:
             text, style = (
                 "● Borrador sin entidad. Pulsa «Guardar» y elige la entidad en el mapa.",
@@ -878,7 +884,7 @@ class ProfilePanel(QWidget):
         """El Explorador se mostró u ocultó: refrescar su lista al mostrarse."""
         QTimer.singleShot(0, self._refresh_tabified_docks)
         if visible:
-            self.load_explorer_features()
+            self.schedule_explorer_refresh()
 
     def _refresh_tabified_docks(self):
         """Tabifica editor, canvas y explorador sólo cuando corresponde."""
@@ -1128,23 +1134,62 @@ class ProfilePanel(QWidget):
                 self.plugin_instance.activate_map_tool()
             return False
 
+        if not HorizonManager.is_supported_layer(self.current_layer):
+            QMessageBox.warning(
+                self,
+                "Capa no compatible",
+                f"La capa «{self.current_layer.name()}» no es un archivo en disco "
+                "(capa temporal, base de datos o servicio web).\n\n"
+                "SoilTool guarda los perfiles junto al archivo de la capa: "
+                "expórtala a GeoPackage o Shapefile (clic derecho → Exportar) y "
+                "trabaja sobre esa copia.",
+            )
+            return False
+
+        if self.current_feature.id() < 0:
+            QMessageBox.warning(
+                self,
+                "Entidad sin guardar",
+                "Esta entidad es nueva y aún no se ha guardado en la capa.\n"
+                "Guarda la edición de la capa (lápiz amarillo de QGIS) y vuelve "
+                "a pulsar «Guardar cambios».",
+            )
+            return False
+
         profile_id = self.profile_id_edit.text().strip()
         description = self.profile_desc_edit.toPlainText().strip()
 
-        success = HorizonManager.save_profile_data(
-            self.current_feature,
-            self.current_layer,
-            profile_id,
-            description,
-            self.horizons,
-        )
+        try:
+            success = HorizonManager.save_profile_data(
+                self.current_feature,
+                self.current_layer,
+                profile_id,
+                description,
+                self.horizons,
+            )
+        except ProfileStorageError:
+            backup = HorizonManager.backup_damaged_file(self.current_layer)
+            QMessageBox.critical(
+                self,
+                "Archivo de perfiles dañado",
+                "El archivo de perfiles de esta capa no se puede leer (puede estar "
+                "dañado o abierto por otro programa), así que NO se guardó nada "
+                "para no perder los demás perfiles.\n\n"
+                f"Archivo: {HorizonManager.get_storage_path(self.current_layer)}\n"
+                + (f"Copia de respaldo: {backup}\n" if backup else "")
+                + "\nTus cambios siguen en el editor: no cierres QGIS sin "
+                "revisar el archivo.",
+            )
+            return False
 
         if not success:
             QMessageBox.critical(
                 self,
                 "Error",
                 "No se pudo guardar el perfil. Verifique que la carpeta de la capa "
-                "permita escritura y que la capa sea editable.",
+                "permita escritura y que el archivo de la capa no esté abierto en "
+                "otro programa. (Detalle en el registro de mensajes, pestaña "
+                "SoilTool.)",
             )
             return False
 
@@ -1155,7 +1200,7 @@ class ProfilePanel(QWidget):
 
         self._set_unsaved(False)
         self.update_ui()
-        self.load_explorer_features()
+        self.schedule_explorer_refresh()
         self.horizonsChanged.emit(self.horizons)
         self.profileSaved.emit(self.current_layer)
         self._notify(f"Perfil guardado en la entidad {self.current_feature.id()}.")
@@ -1187,11 +1232,22 @@ class ProfilePanel(QWidget):
         # (Un borrador sin entidad se conserva al cambiar de capa)
         self.update_ui()
         self.horizonsChanged.emit(self.horizons)
+        # (El campo edafo_id se crea recién al guardar el primer perfil: elegir
+        # una capa no modifica su archivo)
+        self.schedule_explorer_refresh()
 
-        # Al elegir la capa, asegurar que tenga el campo edafo_id
-        if layer:
-            HorizonManager.ensure_id_field(layer)
+    def schedule_explorer_refresh(self):
+        """Agrupa en una sola recarga los avisos de mostrar / guardar / cambiar."""
+        if not hasattr(self, "_explorer_timer"):
+            self._explorer_timer = QTimer(self)
+            self._explorer_timer.setSingleShot(True)
+            self._explorer_timer.setInterval(0)
+            self._explorer_timer.timeout.connect(self._refresh_explorer_if_visible)
+        self._explorer_timer.start()
 
+    def _refresh_explorer_if_visible(self):
+        if self.dock_explorer is not None and self.dock_explorer.isHidden():
+            return  # se recargará al mostrarse
         self.load_explorer_features()
 
     def load_explorer_features(self):
@@ -1200,14 +1256,15 @@ class ProfilePanel(QWidget):
         if not self.current_layer:
             return
 
-        # Para capas muy grandes, esto podría ser lento.
-        # Podríamos limitar a las primeras 1000 o usar un modelo perezoso.
+        # El archivo de perfiles se lee una sola vez para toda la lista
+        with_profile = HorizonManager.ids_with_profile(self.current_layer)
+        id_idx = self.current_layer.fields().indexOf(ID_FIELD_NAME)
         features = self.current_layer.getFeatures()
 
         for feature in features:
             fid = feature.id()
-            horizons = HorizonManager.get_horizons(feature, self.current_layer)
-            has_profile = len(horizons) > 0
+            e_id = feature.attribute(id_idx) if id_idx != -1 else None
+            has_profile = bool(e_id) and str(e_id).strip() in with_profile
 
             # Crear item de lista
             # Intentar buscar un nombre descriptivo en los atributos

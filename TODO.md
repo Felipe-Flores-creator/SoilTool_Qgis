@@ -1,12 +1,9 @@
-# TODO - Edición manual / preparación de subida a repositorio oficial QGIS
+# TODO - Publicación en el repositorio oficial de QGIS
 
-- [x] Actualizar `metadata.txt` a la versión objetivo **1.0.4** (desde 1.0.3 / 1.1.0)
-- [x] Actualizar `README.md` (historial) para que refleje **v1.0.4** como actual
-- [x] Actualizar `README_eng.md` (historial) para que refleje **v1.0.4** como current
-- [ ] Verificar estructura de empaquetado para QGIS Official Repository
-  - [ ] Generar ZIP con `python package_plugin.py`
-  - [ ] Confirmar que el ZIP incluye `metadata.txt` y `resources/`, `ui/`, `core/` dentro de la carpeta raíz esperada
-- [ ] Revisar consistencia de nombre de carpeta dentro del ZIP vs el nombre del plugin en `metadata.txt`
-- [ ] Probar instalación del ZIP en QGIS (Manage and Install Plugins → Install from ZIP)
-- [ ] Preparar release/tag (si tu flujo oficial lo requiere)
-
+- [x] `metadata.txt` en la versión **1.3.1** con su changelog
+- [x] Historial de versiones en `README.md` y `README_eng.md`
+- [x] ZIP generado con `python package_plugin.py` (carpeta raíz `SoilTool/`)
+- [ ] Probar la instalación del ZIP en QGIS 4 (Complementos → Instalar desde ZIP)
+- [ ] Probar en QGIS 3 (LTR) antes de declarar compatibilidad con QGIS 3
+- [ ] Subir el ZIP en https://plugins.qgis.org/plugins/add/
+- [ ] Etiqueta `v1.3.1` en GitHub

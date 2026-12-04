@@ -325,23 +325,30 @@ Each material type has a unique texture:
 
 ### Plugin Structure
 ```
-edafo_interact_v2/
-├── __init__.py              # Plugin initialization
-├── edafo_interact.py        # Main class
-├── metadata.txt             # Plugin metadata
+SoilTool/
+├── __init__.py                  # Entry point (classFactory)
+├── edafo_interact.py            # Main class: toolbar and panels
+├── metadata.txt                 # Plugin metadata
 ├── core/
-│   ├── __init__.py
-│   ├── map_tool.py          # Selection tool
-│   ├── profile_engine.py    # Visualization engine
-│   ├── horizon_manager.py   # Horizon manager
-│   └── materials.py         # Predefined materials
+│   ├── horizon_manager.py       # Profile storage (<layer>_profiles.json file)
+│   ├── profile_engine.py        # Horizons and boundary geometry
+│   ├── map_tool.py              # Feature selection and mini profile
+│   ├── profile_map_tool.py      # Topographic profile line drawing
+│   ├── dynamic_profile_engine.py # DEM sampling and soil units
+│   ├── earthworks.py            # Slopes, grade line and earthworks
+│   ├── soil_symbology.py        # Material symbology
+│   ├── report_generator.py      # Soil profile PDF report
+│   ├── topo_report.py           # Topographic profile PDF report
+│   ├── materials.py             # Predefined materials
+│   ├── stable_rng.py            # Deterministic pattern generator
+│   └── log_utils.py             # Logging to the QGIS message panel
 ├── ui/
-│   ├── __init__.py
-│   ├── profile_canvas.py    # Visualization canvas
-│   ├── profile_panel.py     # Main panel
-│   └── horizon_dialog.py    # Edit dialog
-└── resources/
-    └── icon.svg             # Plugin icon
+│   ├── profile_panel.py         # Profile editor and Explorer
+│   ├── profile_canvas.py        # 2D canvas
+│   ├── horizon_dialog.py        # Horizon dialog
+│   ├── dynamic_profile_dock.py  # Topographic profile panel
+│   └── terrain_analysis_panel.py # Analysis panel (segments, grade line, volumes)
+└── resources/                   # Icons
 ```
 
 ## 🤝 Contributions
@@ -372,7 +379,16 @@ Please report bugs at: https://github.com/Felipe-Flores-creator/SoilTool_Qgis/is
 
 ## 🔄 Version History
 
-### v1.3.0 (Current)
+### v1.3.1 (Current)
+- ✅ Safe saving: atomic write of the profiles file; a damaged file is never overwritten and is backed up
+- ✅ Choosing a layer no longer modifies its file (the `edafo_id` field is created on save)
+- ✅ The feature-profile link is kept even if the layer edits are discarded
+- ✅ Clear warning for layers that are not files (temporary, databases, web services)
+- ✅ Faster Explorer on large layers; thickness validation in the horizon dialog
+- ✅ Topographic profile: drawing no longer fails when the line leaves the DEM or crosses NoData
+- ✅ Removed old unused code
+
+### v1.3.0
 - ✅ SoilTool toolbar: one icon per panel (Editor, 2D Canvas, Explorer, Topographic profile)
 - ✅ Simpler saving: a single “Save changes” (Ctrl+S) and “Discard”, with a status banner
 - ✅ Horizons created with no feature: on save, pick the feature on the map

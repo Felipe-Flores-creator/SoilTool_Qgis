@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QFileDialog,
     QScrollArea,
     QFrame,
+    QMessageBox,
     QWidget,
 )
 from qgis.PyQt.QtGui import QColor
@@ -429,8 +430,19 @@ class HorizonDialog(QDialog):
         # Se han relajado las restricciones según solicitud del usuario.
         # Solo aseguramos que el nombre no sea completamente nulo para evitar
         # errores de visualización.
+        top_cm = self._to_cm(self.top_spin.value())
+        bottom_cm = self._to_cm(self.bottom_spin.value())
+        if bottom_cm <= top_cm:
+            QMessageBox.warning(
+                self,
+                "Profundidades no válidas",
+                "La profundidad inferior debe ser mayor que la superior "
+                "(el horizonte necesita un espesor mayor que 0).",
+            )
+            self.height_spin.setFocus()
+            return
         if not self.name_edit.text().strip():
-            self.name_edit.setText(f"H {self._to_cm(self.top_spin.value()):g}")
+            self.name_edit.setText(f"H {top_cm:g}")
 
         set_preferred_depth_unit(self.unit_combo.currentText())
         super().accept()

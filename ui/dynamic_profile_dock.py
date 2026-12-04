@@ -616,10 +616,7 @@ class DynamicProfileDock(QDockWidget):
                 )
                 self.draw_btn.setChecked(False)
                 return
-            self.map_tool = ProfileMapTool(self.iface.mapCanvas(), dem_layer)
-            soils_layer = self.soils_combo.currentLayer()
-            if soils_layer:
-                self.map_tool.add_vector_layer(soils_layer)
+            self.map_tool = ProfileMapTool(self.iface.mapCanvas())
             self.map_tool.profileComplete.connect(self.on_profile_drawn)
             self.iface.mapCanvas().setMapTool(self.map_tool)
             self.status_label.setText(
@@ -638,11 +635,13 @@ class DynamicProfileDock(QDockWidget):
         self.draw_btn.setChecked(False)
         self.draw_btn.blockSignals(False)
 
-    def on_profile_drawn(self, dem_profile_data):
+    def on_profile_drawn(self, polyline):
         self.deactivate_tool()
-        if not dem_profile_data or not dem_profile_data.polyline:
+        if not polyline or len(polyline) < 2:
             return
-        self.line_geometry = QgsGeometry.fromPolylineXY(dem_profile_data.polyline)
+        self.line_geometry = QgsGeometry.fromPolylineXY(
+            [QgsPointXY(p) for p in polyline]
+        )
         self.map_crs = self.iface.mapCanvas().mapSettings().destinationCrs()
         self._new_line = True
         self.recalculate()
@@ -1756,6 +1755,11 @@ class DynamicProfileDock(QDockWidget):
                 ok, msg = generate_topographic_report(path, self.report_data(png))
         finally:
             QApplication.restoreOverrideCursor()
+            if os.path.exists(png):  # el informe lo borra; si falló antes, aquí
+                try:
+                    os.remove(png)
+                except OSError:
+                    log_exception("dynamic_profile_dock.export_analysis_pdf (temporal)")
         if ok:
             QMessageBox.information(self, "Informe PDF", msg)
         else:

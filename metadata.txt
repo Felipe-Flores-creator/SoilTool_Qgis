@@ -44,7 +44,7 @@ changelog=
     - Ícono del complemento en PNG para que se vea en el gestor de complementos
     1.2.0
     - Perfil topográfico: panel «Análisis» con pendientes clasificadas por
-      tramo (0–5, 5–15, 15–30, > 30 %), con longitud mínima de tramo
+      tramo (0–5, 5–15, 15–30 y más de 30 por ciento), con longitud mínima de tramo
     - Rasante de diseño por vértices con corte y terraplén en el gráfico;
       volúmenes con sección tipo (ancho de plataforma y taludes),
       estaciones y diagrama de masas

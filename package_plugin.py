@@ -56,6 +56,13 @@ def read_metadata():
     cp = configparser.ConfigParser()
     cp.read(os.path.join(SRC_DIR, "metadata.txt"), encoding="utf-8")
     meta = cp["general"]
+    # plugins.qgis.org lee el archivo con ConfigParser e interpolación: un
+    # "%" suelto en cualquier campo (p. ej. el changelog) rechaza el ZIP.
+    for key in meta:
+        try:
+            meta[key]
+        except configparser.Error as exc:
+            sys.exit(f"ERROR: metadata.txt, campo '{key}': {exc}")
     missing = [k for k in REQUIRED_METADATA if not meta.get(k)]
     if missing:
         sys.exit(f"ERROR: faltan campos en metadata.txt: {', '.join(missing)}")

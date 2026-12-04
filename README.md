@@ -110,9 +110,9 @@ Una vez instalado el plugin, verás un nuevo icono en la barra de herramientas d
 2. Haz **clic izquierdo** sobre el icono para activarlo
 
 **Opción B - Desde el menú:**
-1. En el menú superior, haz clic en **`Complementos`**
-2. En el menú desplegable, selecciona **`EdafoInteract`**
-3. Haz clic en **`Inspeccionar Perfil`**
+1. En el menú superior, haz clic en **`Vectorial`**
+2. En el menú desplegable, selecciona **`SoilTool`**
+3. Haz clic en **`Seleccionar perfil en el mapa`**
 
 ✅ **Verificación:** El icono quedará presionado/resaltado indicando que la herramienta está activa.
 
@@ -271,7 +271,7 @@ Esta pestaña se divide en dos áreas:
 
 Para desactivar la herramienta de inspección:
 1. Haz clic nuevamente en el icono **`Inspeccionar Perfil`** en la barra de herramientas
-2. O ve al menú: `Complementos` → `EdafoInteract` → `Inspeccionar Perfil`
+2. O ve al menú: `Vectorial` → `SoilTool` → `Seleccionar perfil en el mapa`
 
 El panel se ocultará automáticamente.
 

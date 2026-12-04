@@ -81,7 +81,7 @@ class SoilTool:
         self.action.setCheckable(True)
         self.action.triggered.connect(self.toggle_map_tool)
         self.toolbar.addAction(self.action)
-        self.iface.addPluginToMenu(MENU, self.action)
+        self.iface.addPluginToVectorMenu(MENU, self.action)
         self.toolbar.addSeparator()
 
         for key, text, icon_name, tip in PANELS:
@@ -90,7 +90,7 @@ class SoilTool:
             act.setToolTip(f"{tip}\nClic: mostrar / ocultar el panel")
             act.triggered.connect(partial(self.on_panel_action, key))
             self.toolbar.addAction(act)
-            self.iface.addPluginToMenu(MENU, act)
+            self.iface.addPluginToVectorMenu(MENU, act)
             self.panel_actions[key] = act
 
         # Mantener el botón de selección sincronizado si el usuario cambia
@@ -121,7 +121,7 @@ class SoilTool:
         self._dock_by_key = {}
 
         for act in [self.action] + list(self.panel_actions.values()):
-            self.iface.removePluginMenu(MENU, act)
+            self.iface.removePluginVectorMenu(MENU, act)
         self.panel_actions = {}
         if self.toolbar:
             self.iface.mainWindow().removeToolBar(self.toolbar)

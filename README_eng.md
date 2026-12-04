@@ -112,9 +112,9 @@ Once the plugin is installed, you will see a new icon in the QGIS toolbar:
 2. **Left-click** on the icon to activate it
 
 **Option B - From the menu:**
-1. In the top menu, click on **`Plugins`**
-2. In the drop-down menu, select **`EdafoInteract`**
-3. Click on **`Inspect Profile`**
+1. In the top menu, click on **`Vector`**
+2. In the drop-down menu, select **`SoilTool`**
+3. Click on **`Seleccionar perfil en el mapa`** (select profile on map)
 
 ✅ **Verification:** The icon will remain pressed/highlighted indicating that the tool is active.
 
@@ -273,7 +273,7 @@ This tab is divided into two areas:
 
 To deactivate the inspection tool:
 1. Click again on the **`Inspect Profile`** icon in the toolbar
-2. Or go to the menu: `Plugins` → `EdafoInteract` → `Inspect Profile`
+2. Or go to the menu: `Vector` → `SoilTool` → `Seleccionar perfil en el mapa`
 
 The panel will hide automatically.
 

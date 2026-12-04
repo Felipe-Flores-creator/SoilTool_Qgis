@@ -9,6 +9,7 @@ supportsQt6=True
 changelog=
     1.3.1
     - Requiere QGIS 4.4 o superior (versión probada)
+    - El menú SoilTool pasa a Vectorial, acorde con su categoría
     - Guardado seguro: el archivo de perfiles se escribe de forma atómica y,
       si está dañado, no se sobrescribe (antes podían perderse los demás
       perfiles de la capa); se guarda una copia del archivo dañado
@@ -73,7 +74,7 @@ changelog=
     - Corregido muestreo del DEM en el perfil topográfico (QGIS 4)
 author=Felipe Flores
 email=felipe.ignacio.geo@gmail.com
-homepage=https://github.com/Felipe-Flores-creator
+homepage=https://github.com/Felipe-Flores-creator/SoilTool_Qgis
 repository=https://github.com/Felipe-Flores-creator/SoilTool_Qgis
 tracker=https://github.com/Felipe-Flores-creator/SoilTool_Qgis/issues
 experimental=False
